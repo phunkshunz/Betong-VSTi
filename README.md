@@ -6,6 +6,10 @@ SMIDET har flyttat till ett eget plugin: https://github.com/phunkshunz/Smidet-VS
 
 Ett plugin från **MASKINHALLEN**. Klicka på loggan uppe till vänster i pluginet för att läsa om båtvarvet Docklands, där allt började.
 
+## Nytt i 1.11
+
+- **GRID** (fliken FRIKTION): allt slår rakt på rutnätet. Inget släp, ingen tröghet, humanize, mikrotiming eller drivande swing från motorn. Bara SWING-ratten svänger. Släpet till KOLV via NAV stängs också av.
+
 ## Nytt i 1.6 (BETONG 3)
 
 - **Kompakt panel** 1100 × 714 (förut 1280 × 944). Den nedre delen ligger i flikar: FRIKTION, EFFEKTER, SPELA och LEVANDE.

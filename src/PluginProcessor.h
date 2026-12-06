@@ -276,6 +276,7 @@ private:
     std::atomic<float>* pStutter = nullptr; std::atomic<float>* pStutLen = nullptr; std::atomic<float>* pFill = nullptr;
     std::atomic<float>* pSvaj = nullptr; std::atomic<float>* pGlitch = nullptr; std::atomic<float>* pDens = nullptr;
     std::atomic<float>* pHammer = nullptr; std::atomic<float>* pGlow = nullptr;
+    std::atomic<float>* pGrid = nullptr;
     std::atomic<float>* pPocket = nullptr; std::atomic<float>* pTroghet = nullptr; std::atomic<float>* pHuman = nullptr;
     std::atomic<float>* pInterlock = nullptr; std::atomic<float>* pMRatchet = nullptr; std::atomic<float>* pVDecay = nullptr;
     std::atomic<float>* pGlue = nullptr;

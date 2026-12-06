@@ -106,6 +106,8 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     f ("glow", "Glöd", { 0.0f, 1.0f }, 0.0f);        // SMIDET: resonans, drive och mer rumble
     // FRIKTION: mikrotiming, hocketing och tejp. Allt på noll = rakt rutnät som förut.
     f ("pocket", "Pocket / släp", { 0.0f, 45.0f }, 0.0f, Unit::Ms);
+    // GRID: allt rakt på rutnätet. Inget släp, ingen mikrotiming, ingen drivande swing. Bara SWING-ratten svänger.
+    b ("grid", "GRID", false);
     f ("troghet", String::fromUTF8 ("Tröghet"), { 0.0f, 1.0f }, 0.0f);
     f ("humanize", "Humanize", { 0.0f, 3.0f }, 0.0f, Unit::Ms1);
     f ("interlock", "Interlock", { 0.0f, 1.0f }, 0.0f);
@@ -207,7 +209,7 @@ BetongProcessor::BetongProcessor()
     pRSize = raw ("rSize"); pRDrive = raw ("rDrive"); pRCut = raw ("rCut"); pRDuck = raw ("rDuck"); pRRet = raw ("rRet");
     pStutter = raw ("stutter"); pStutLen = raw ("stutLen"); pFill = raw ("fill");
     pSvaj = raw ("svaj"); pGlitch = raw ("glitch"); pDens = raw ("dens"); pHammer = raw ("hammer"); pGlow = raw ("glow");
-    pPocket = raw ("pocket"); pTroghet = raw ("troghet"); pHuman = raw ("humanize"); pInterlock = raw ("interlock");
+    pGrid = raw ("grid"); pPocket = raw ("pocket"); pTroghet = raw ("troghet"); pHuman = raw ("humanize"); pInterlock = raw ("interlock");
     pMRatchet = raw ("mratchet"); pVDecay = raw ("vdecay"); pGlue = raw ("tapeglue");
     pLiv = raw ("liv"); pUtbrott = raw ("utbrott"); pNav = raw ("nav");
     pSeqMode = raw ("seqMode"); pMidiMap = raw ("midiMap"); pMidiOut = raw ("midiOut");
@@ -943,8 +945,9 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
         const float laneSw = lp[(size_t) li].swing->load();
         float sw = laneSw >= 0.0f ? laneSw : swing;
         const bool laneMotor = motorOn && ! lane.lock;
+        const bool grid = pGrid->load() > 0.5f;
         const auto role = (li == 0 && lane.pad <= 1) ? motor::Kick : motor::roleOf (lane.pad);
-        if (laneMotor) sw = juce::jlimit (0.0f, 0.75f, sw + motor::swingDrift (ms, ppqStart / 4.0));
+        if (laneMotor && ! grid) sw = juce::jlimit (0.0f, 0.75f, sw + motor::swingDrift (ms, ppqStart / 4.0));
         // Fill: clap, snare och toms (pad 5-8) rullar 1/16 med stigande styrka, övriga spår dubblar sina slag.
         const bool fillRoll = fill && li > 0 && lane.pad >= 4 && lane.pad <= 7;
         const bool fillDouble = fill && li > 0 && ! fillRoll;
@@ -988,25 +991,25 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
             float velMul = 1.0f;
             if (laneMotor)
             {
-                t0 += motor::microMs (ms, li, role, n) * ppqPerMs;   // mikrotiming
+                if (! grid) t0 += motor::microMs (ms, li, role, n) * ppqPerMs;   // mikrotiming
                 velMul = motor::velocityWave (ms, li, role, n);     // velocity-våg
             }
             // FRIKTION: släp, tröghet, humanize, interlock (duck eller spökrull), mikro-ratchet och velocity till decay
             FricHit fh;
             if (fk.any && ! fillRoll) fh = friktionHit (seq, li, n, spb, role, st, fk);
-            t0 += fh.shiftMs * ppqPerMs;
+            if (! grid) t0 += fh.shiftMs * ppqPerMs;   // GRID: friktionen får forma ljudet men aldrig flytta slaget
             const int rat = ratOverride > 0 ? ratOverride : juce::jlimit (1, 4, (int) st.ratchet);
             for (int k = 0; k < rat; ++k)
             {
                 // täta ratchets släpar också mer och mer
-                const double tk = t0 + (double) k / (spb * rat) + (k > 0 ? fk.troghet * 4.0 * k * ppqPerMs : 0.0);
+                const double tk = t0 + (double) k / (spb * rat) + (k > 0 && ! grid ? fk.troghet * 4.0 * k * ppqPerMs : 0.0);
                 if (tk < ppqStart || tk >= ppqEnd) continue;
                 if (st.prob < 100 && audioRng.nextInt (100) >= st.prob) continue;
                 int offset = juce::jlimit (0, numSamples - 1, (int) ((tk - ppqStart) * samplesPerBeat));
                 float gain = stepGain (st) * (k == 0 ? 1.0f : 0.85f) * velMul * fh.gain;
                 if (fillRoll) gain *= 0.45f + 0.55f * (float) (std::fmod (tk, 4.0) / 4.0);
                 float semiHit = semiF;
-                if (svaj > 0.001f)
+                if (svaj > 0.001f && ! grid)
                 {
                     // svaj: slaget släpar upp till 16 ms, styrkan varierar och tonen glider några cent
                     const juce::uint32 kk = (juce::uint32) k;
@@ -1595,8 +1598,9 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             }
             navKickEnv *= std::exp (-(float) n / (float) (0.25 * beatSec * sr));
             st->bpm = bpm; st->ppq = cPpq; st->playing = sequencing ? 1 : 0;
-            st->swing = pSwing->load(); st->pocketMs = pPocket->load();
-            for (int li = 0; li < mh::Nav::kLanes && li < kLanes; ++li) st->laneOffsetMs[li] = pPocket->load() * pLaneDrag[(size_t) li]->load();   // pocket gånger spårets släp
+            const float navPocket = pGrid->load() > 0.5f ? 0.0f : pPocket->load();   // GRID: inget släp till KOLV heller
+            st->swing = pSwing->load(); st->pocketMs = navPocket;
+            for (int li = 0; li < mh::Nav::kLanes && li < kLanes; ++li) st->laneOffsetMs[li] = navPocket * pLaneDrag[(size_t) li]->load();   // pocket gånger spårets släp
             // LÅTLÄGE: var i låten motorn är, så att FRÄS, FUKT, VENTIL, GRUND och GLAPP kan följa med
             st->motorOn = motorOn ? 1 : 0;
             if (motorOn)
@@ -1855,8 +1859,11 @@ juce::File BetongProcessor::exportMidi (int bars)
             float velMul = 1.0f;
             if (laneMotor)
             {
-                sw = juce::jlimit (0.0f, 0.75f, sw + motor::swingDrift (q.ms, t0 / 4.0));
-                t0 += motor::microMs (q.ms, li, role, n) * ppqPerMs;
+                if (pGrid->load() < 0.5f)
+                {
+                    sw = juce::jlimit (0.0f, 0.75f, sw + motor::swingDrift (q.ms, t0 / 4.0));
+                    t0 += motor::microMs (q.ms, li, role, n) * ppqPerMs;
+                }
                 velMul = motor::velocityWave (q.ms, li, role, n);
             }
             if (swingable && (n & 1)) t0 += sw * 0.5 / spb;

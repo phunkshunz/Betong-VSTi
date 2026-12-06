@@ -1746,7 +1746,10 @@ BetongContent::BetongContent (BetongProcessor& p)
         polyButton.setTooltip (utf8 ("Ger trumspåren egna längder efter roll: kick 16, hats 15, clap/rim 13, perc 11 och 13. Spåren glider isär och möts igen först efter hundratals takter. Låsta spår rörs inte. Ångra tar tillbaka."));
         polyButton.onClick = [this] { proc.polyLengths(); selectionChanged(); };
         weave = std::make_unique<WeaveView> (proc);
-        for (auto* c : std::initializer_list<juce::Component*> { &pocketDice, &polyButton, weave.get() }) addAndMakeVisible (*c);
+        gridButton.setClickingTogglesState (true);
+        gridButton.setTooltip (utf8 ("GRID PÅ: allt slår rakt på rutnätet. Inget släp, ingen tröghet, humanize, mikrotiming eller drivande swing. Bara SWING-ratten svänger. Bra när du vill ha det helt tajt."));
+        gridAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, "grid", gridButton);
+        for (auto* c : std::initializer_list<juce::Component*> { &pocketDice, &polyButton, &gridButton, weave.get() }) addAndMakeVisible (*c);
     }
     for (auto* b : std::initializer_list<juce::Component*> { &diceKit, &diceFx, &dicePattern, &diceAll, &undoButton }) addAndMakeVisible (*b);
     diceKit.setTooltip (utf8 ("Slumpa ljud till alla olåsta pads"));
@@ -2119,7 +2122,7 @@ void BetongContent::setLowPage (int page)
     lowPage = page;
     for (int i = 0; i < 4; ++i) lowTab[i].setToggleState (i == page, juce::dontSendNotification);
     for (auto* c : std::initializer_list<juce::Component*> { &kLiv, &kUtbrott, &fangaButton, &fangaLen, &navButton }) c->setVisible (page == 3);
-    std::initializer_list<juce::Component*> fric { &pocketDice, &polyButton, &kPocket, &kTroghet, &kHuman, &kInterlock, &kMRatchet, &kVDecay, &kGlue };
+    std::initializer_list<juce::Component*> fric { &pocketDice, &polyButton, &gridButton, &kPocket, &kTroghet, &kHuman, &kInterlock, &kMRatchet, &kVDecay, &kGlue };
     std::initializer_list<juce::Component*> fx { &delayTime, &freezeButton, &kDFb, &kDTone, &kDWob, &kDRet, &kRSize, &kRDrive, &kRCut, &kRDuck, &kRRet,
                                                  &kSweep, &kMCrush, &kClip, &kOut };
     std::initializer_list<juce::Component*> play { &midiInButton, &midiMapBox, &midiOutBox, &bpmKnob, &playButton, &stutLen, &stutterButton };
@@ -2478,6 +2481,8 @@ void BetongContent::resized()
             pocketDice.setBounds (head.removeFromLeft (150).reduced (0, 1));
             head.removeFromLeft (6);
             polyButton.setBounds (head.removeFromLeft (150).reduced (0, 1));
+            head.removeFromLeft (6);
+            gridButton.setBounds (head.removeFromLeft (70).reduced (0, 1));
             auto knobs = f.removeFromLeft (7 * 70);
             for (auto* k : { &kPocket, &kTroghet, &kHuman, &kInterlock, &kMRatchet, &kVDecay, &kGlue }) k->setBounds (knobs.removeFromLeft (70));
             f.removeFromLeft (12);

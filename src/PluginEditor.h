@@ -413,6 +413,8 @@ private:
     Knob kPocket, kTroghet, kHuman, kInterlock, kMRatchet, kVDecay, kGlue;
     DiceButton pocketDice { "DICE // POCKET", true };
     juce::TextButton polyButton { juce::String::fromUTF8 ("POLY 16·15·13·11") };
+    juce::TextButton gridButton { "GRID" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> gridAtt;
     std::unique_ptr<WeaveView> weave;
 
     AboutOverlay about { BETONG_PRODUCT_NAME, juce::String::fromUTF8 (BETONG_ABOUT_LINE " · v1.2") };
