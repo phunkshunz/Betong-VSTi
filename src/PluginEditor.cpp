@@ -2957,6 +2957,10 @@ BetongEditor::BetongEditor (BetongProcessor& p) : AudioProcessorEditor (&p), pro
         juce::MessageManager::callAsync ([self] { if (self != nullptr) self->byggPanel(); });
     };
     addAndMakeVisible (sprakKnapp);
+   #if BETONG_XL
+    addChildComponent (licensRuta);
+    licensRuta.setVisible (! licens::upplast().load());
+   #endif
     // passa skärmen: gamla 13-tumsskärmar får en mindre start-storlek
     float scale = 1.0f;
     if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
@@ -2977,6 +2981,10 @@ void BetongEditor::byggPanel()
     addAndMakeVisible (*content);
     sprakKnapp.toFront (false);
     sprakKnapp.repaint();
+   #if BETONG_XL
+    licensRuta.texter();
+    licensRuta.toFront (false);
+   #endif
     resized();
 }
 
@@ -2991,6 +2999,10 @@ void BetongEditor::resized()
     // SV | EN uppe i högra hörnet av huvudet, i samma skala som panelen
     sprakKnapp.setTransform (juce::AffineTransform::scale (scale));
     sprakKnapp.setBounds (BetongContent::W - 16 - 4 - 38, 16 + 4, 38, 14);
+   #if BETONG_XL
+    licensRuta.setBounds (getLocalBounds());
+    licensRuta.toFront (false);
+   #endif
 }
 
 //==============================================================================

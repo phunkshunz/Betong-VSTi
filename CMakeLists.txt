@@ -155,7 +155,7 @@ if(BETONG_SNAPSHOT)
     # BETONG XL: samma start-test och panelbild, med XL-delarna påslagna
     juce_add_console_app(BetongXlTest PRODUCT_NAME "BetongXlTest")
     target_sources(BetongXlTest PRIVATE tests/xl_test.cpp src/PluginProcessor.cpp src/PluginEditor.cpp src/Library.cpp)
-    target_compile_definitions(BetongXlTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=0 BETONG_XL=1
+    target_compile_definitions(BetongXlTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=0 BETONG_XL=1 BETONG_TEST_UNLOCKED=1
         JucePlugin_Name="BETONG XL" BETONG_PRODUCT_NAME="BETONG XL" BETONG_ABOUT_LINE="hybrid sampler" BETONG_TAGLINE="HYBRID SAMPLER" BETONG_DEFAULT_PATTERN="Grund 130"
         JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XRENDER=0 JUCE_USE_XSHM=0 JUCE_ALSA=0 JUCE_JACK=0)
     target_link_libraries(BetongXlTest PRIVATE BetongData juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)

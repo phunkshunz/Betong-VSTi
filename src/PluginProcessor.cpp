@@ -3,6 +3,9 @@
 #include "PluginEditor.h"
 #include "Presets.h"
 #include <cstring>
+#if BETONG_XL
+ #include "Licens.h"
+#endif
 
 using namespace betong;
 
@@ -209,9 +212,16 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 
 //==============================================================================
 BetongProcessor::BetongProcessor()
-    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+    : AudioProcessor (makeBuses()),
       apvts (*this, nullptr, "BETONG", createLayout())
 {
+   #if BETONG_XL
+    #if BETONG_TEST_UNLOCKED
+    licens::upplast().store (true);   // bara testverktygen
+    #else
+    licens::kontrollera();            // BETONG XL kräver en nyckel: finns en giltig sparad?
+    #endif
+   #endif
     formats.registerBasicFormats();
 
     juce::PropertiesFile::Options opts;
@@ -261,7 +271,7 @@ BetongProcessor::BetongProcessor()
         return 0;
     };
     // BETONG ska låta fett från första sekunden: ett mörkt, rullande kit och motorn igång.
-    applyKit (findIndex (kKits, kNumKits, kIsSmidet ? "Smedjan" : "Rullande Tunnel"));
+    applyKit (findIndex (kKits, kNumKits, kIsSmidet ? "Smedjan" : (kIsXl ? "XL Hybridtunnel" : "Rullande Tunnel")));
     applyPattern (findIndex (kPatterns, kNumPatterns, kIsSmidet ? BETONG_DEFAULT_PATTERN : "Rullande Tunnel"));
     applyFx (findIndex (kFx, kNumFx, kIsSmidet ? "Smedjeglöd" : "Tunnelpump"));
     if (! kIsSmidet)
@@ -299,9 +309,28 @@ float BetongProcessor::getParam (const juce::String& id) const
     return 0.0f;
 }
 
+juce::AudioProcessor::BusesProperties BetongProcessor::makeBuses()
+{
+    auto b = BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+   #if BETONG_XL
+    // XL: EGNA UTGÅNGAR, en stereobuss per spår. Av från början; slås på i DAW:n.
+    for (int i = 0; i < betong::kLanes; ++i)
+        b = b.withOutput (juce::String::fromUTF8 ("Spår ") + juce::String (i + 1), juce::AudioChannelSet::stereo(), false);
+   #endif
+    return b;
+}
+
 bool BetongProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo()) return false;
+   #if BETONG_XL
+    for (int b = 1; b < layouts.outputBuses.size(); ++b)
+    {
+        const auto& set = layouts.outputBuses.getReference (b);
+        if (! set.isDisabled() && set != juce::AudioChannelSet::stereo()) return false;
+    }
+   #endif
+    return true;
 }
 
 //==============================================================================
@@ -1465,6 +1494,10 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     juce::ScopedNoDenormals noDenormals;
     const int total = buffer.getNumSamples();
     buffer.clear();
+   #if BETONG_XL
+    // utan giltig nyckel är XL tyst (rutan i panelen ber om nyckeln)
+    if (! licens::upplast().load (std::memory_order_relaxed)) { midi.clear(); return; }
+   #endif
 
     {   // senaste mönstren från GUI:t
         const juce::SpinLock::ScopedTryLockType tl (patternLock);
@@ -1750,6 +1783,17 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         for (int li = 0; li < kLanes; ++li)
         {
             auto& lb = laneBufs[(size_t) li];
+           #if BETONG_XL
+            // EGNA UTGÅNGAR: är spårets buss påslagen i DAW:n går spåret dit (efter filter, volym och panorering)
+            // i stället för till huvudutgången. Sändningarna till delay och rumble går som vanligt.
+            float* busL = nullptr; float* busR = nullptr;
+            if (auto* bus = getBus (false, li + 1))
+                if (bus->isEnabled() && bus->getNumberOfChannels() >= 2)
+                {
+                    auto bb = getBusBuffer (buffer, false, li + 1);
+                    busL = bb.getWritePointer (0, done); busR = bb.getWritePointer (1, done);
+                }
+           #endif
             const auto& prm = lp[(size_t) li];
             if (laneTriggered[(size_t) li])
             {
@@ -1808,7 +1852,11 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             {
                 const float pg = (ducked ? pumpBuf[(size_t) i] : 1.0f) * (glueOn && li > 0 && laneData.pad > 1 ? glueBuf[(size_t) i] : 1.0f);
                 const float L = l[i] * gl * pg, R = r[i] * gr * pg;
-                outL[i] += L; outR[i] += R;
+               #if BETONG_XL
+                if (busL != nullptr) { busL[i] += L; busR[i] += R; }
+                else
+               #endif
+                { outL[i] += L; outR[i] += R; }
                 aL[i] += L * sa; aR[i] += R * sa;
                 bM[i] += 0.5f * (L + R) * sb;
             }
@@ -2448,6 +2496,34 @@ void BetongProcessor::applyKit (int index)
         setParam (padId (p, "pan"), 0.0f);
     }
     currentKit = juce::String::fromUTF8 (kKits[index].name);
+   #if BETONG_XL
+    // XL-kit: syntröster och sampellägen enligt tabellen. Andra kit: bara sampel, som i BETONG.
+    {
+        const xl::HybridKit* hk = nullptr;
+        for (int i = 0; i < xl::kNumHybridKits; ++i)
+            if (std::strcmp (xl::kHybridKits[i].name, kKits[index].name) == 0) hk = &xl::kHybridKits[i];
+        for (int p = 0; p < kPads; ++p)
+        {
+            if (hk != nullptr)
+            {
+                const auto& h = hk->pads[p];
+                setParam (padId (p, "eng"), (float) h.eng);
+                setParam (padId (p, "blend"), h.blend);
+                setParam (padId (p, "ton"), h.ton);
+                setParam (padId (p, "kar"), h.kar);
+                setParam (padId (p, "len"), h.len);
+                setParam (padId (p, "smode"), (float) h.smode);
+                setParam (padId (p, "sdjup"), h.djup);
+                setParam (padId (p, "sstorl"), h.storlek);
+            }
+            else
+            {
+                setParam (padId (p, "blend"), 0.0f);
+                setParam (padId (p, "smode"), 0.0f);
+            }
+        }
+    }
+   #endif
     ++stateVersion;
 }
 

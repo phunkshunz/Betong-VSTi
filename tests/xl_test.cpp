@@ -3,6 +3,7 @@
 //   BetongXlTest panel ut.png [flik]
 #include "../src/PluginEditor.h"
 #include "../src/PluginProcessor.h"
+#include "../src/Licens.h"
 #include <cstdio>
 using namespace juce;
 
@@ -42,6 +43,33 @@ int main (int argc, char** argv)
     const String mode = argc > 1 ? argv[1] : "ljud";
     if (mode == "panel") return panel (argc > 2 ? argv[2] : "xl.png", argc > 3 ? atoi (argv[3]) : -1);
 
+    if (mode == "licens")
+    {
+        // nyckelkontrollen: XL-nyckel ja, påhittad nej
+        for (int i = 2; i < argc; ++i) std::printf ("%s -> %s\n", argv[i], licens::giltig (argv[i]) ? "GILTIG" : "nej");
+        return 0;
+    }
+    if (mode == "multi")
+    {
+        // EGNA UTGÅNGAR: alla 8 spårbussar på; spåren ska hamna där och inte i huvudutgången
+        PH ph2; BetongProcessor q; q.setPlayHead (&ph2);
+        auto layout = q.getBusesLayout();
+        for (int b = 1; b < layout.outputBuses.size(); ++b) layout.outputBuses.getReference (b) = AudioChannelSet::stereo();
+        const bool ok = q.setBusesLayout (layout);
+        const int ch = q.getTotalNumOutputChannels();
+        q.setRateAndBufferSizeDetails (48000, 512); q.prepareToPlay (48000, 512);
+        q.setParam ("mOn", 0.0f);
+        AudioBuffer<float> bb (ch, 512); MidiBuffer m;
+        std::vector<double> e ((size_t) ch, 0.0);
+        for (int k = 0; k < 400; ++k)
+        {
+            q.processBlock (bb, m); ph2.s += 512;
+            for (int c = 0; c < ch; ++c) for (int i = 0; i < 512; ++i) e[(size_t) c] += bb.getSample (c, i) * bb.getSample (c, i);
+        }
+        std::printf ("layout ok=%d  kanaler=%d  bussar=%d\n", (int) ok, ch, q.getBusCount (false));
+        for (int c = 0; c < ch; c += 2) std::printf ("  buss %d: energi %.2f\n", c / 2, e[(size_t) c]);
+        return 0;
+    }
     if (mode == "pad")
     {
         // en pad i taget, utan sekvenser: sampel mot synt
