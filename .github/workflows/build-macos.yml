@@ -68,39 +68,52 @@ jobs:
           name: BETONG-Manual
           path: dist/BETONG
 
+      # En mapp och en zip per maskin: gratis-BETONG och BETONG XL (betald) var för sig.
+      # BETONG -> dist/BETONG, BetongXL -> dist/BETONG-XL
       - name: Paketera
         run: |
-          mkdir -p dist/BETONG
           for m in $MASKINER; do
+            if [ $m = BetongXL ]; then d=BETONG-XL; else d=BETONG; fi
+            mkdir -p dist/$d
+            [ $d != BETONG ] && cp dist/BETONG/*.pdf dist/$d/ 2>/dev/null || true
             ART=build/${m}_artefacts/Release
-            cp -R "$ART/VST3/"*.vst3 dist/BETONG/
-            cp -R "$ART/AU/"*.component dist/BETONG/
-            cp -R "$ART/Standalone/"*.app dist/BETONG/
+            cp -R "$ART/VST3/"*.vst3 dist/$d/
+            cp -R "$ART/AU/"*.component dist/$d/
+            cp -R "$ART/Standalone/"*.app dist/$d/
+            cp scripts/installera.command dist/$d/
+            chmod +x dist/$d/installera.command
+            for b in dist/$d/*.vst3 dist/$d/*.component dist/$d/*.app; do
+              codesign --force --deep --sign - "$b"
+            done
+            (cd dist && ditto -c -k --keepParent $d $d-macOS.zip)
           done
-          cp scripts/installera.command dist/BETONG/
-          chmod +x dist/BETONG/installera.command
-          for b in dist/BETONG/*.vst3 dist/BETONG/*.component dist/BETONG/*.app; do
-            codesign --force --deep --sign - "$b"
-          done
-          cd dist && ditto -c -k --keepParent BETONG BETONG-macOS.zip
 
-      # Ljudbiblioteket gör den universella filen stor. Två mindre filer, en per processor,
+      # Ljudbiblioteket gör den universella filen stor. Två mindre filer per maskin, en per processor,
       # håller sig under Payhips gräns på 100 MB.
       - name: Dela per processor (Apple Silicon och Intel)
         run: |
           cd dist
-          for arch in arm64 x86_64; do
-            if [ $arch = arm64 ]; then name=AppleSilicon; else name=Intel; fi
-            rm -rf "$name" && mkdir "$name" && cp -R BETONG "$name/"
-            for b in "$name"/BETONG/*.vst3 "$name"/BETONG/*.component "$name"/BETONG/*.app; do
-              exe=$(defaults read "$PWD/$b/Contents/Info" CFBundleExecutable)
-              f="$b/Contents/MacOS/$exe"
-              lipo "$f" -thin $arch -output "$f.thin" && mv "$f.thin" "$f"
-              codesign --force --deep --sign - "$b"
+          for d in BETONG BETONG-XL; do
+            [ -d "$d" ] || continue
+            for arch in arm64 x86_64; do
+              if [ $arch = arm64 ]; then name=AppleSilicon; else name=Intel; fi
+              rm -rf "$name" && mkdir "$name" && cp -R "$d" "$name/"
+              for b in "$name/$d"/*.vst3 "$name/$d"/*.component "$name/$d"/*.app; do
+                exe=$(defaults read "$PWD/$b/Contents/Info" CFBundleExecutable)
+                f="$b/Contents/MacOS/$exe"
+                lipo "$f" -thin $arch -output "$f.thin" && mv "$f.thin" "$f"
+                codesign --force --deep --sign - "$b"
+              done
+              (cd "$name" && ditto -c -k --keepParent "$d" ../$d-macOS-$name.zip)
+              rm -rf "$name"
             done
-            (cd "$name" && ditto -c -k --keepParent BETONG ../BETONG-macOS-$name.zip)
           done
           ls -la *.zip
+          # varningslampa: över 100 MB går inte till Payhip utan extra kostnad
+          for z in *.zip; do
+            sz=$(stat -f%z "$z"); mb=$((sz / 1048576))
+            if [ $mb -ge 100 ]; then echo "::warning::$z är $mb MB (över Payhips 100 MB)"; else echo "$z: $mb MB"; fi
+          done
 
       - name: Ladda upp
         uses: actions/upload-artifact@v4
@@ -110,6 +123,16 @@ jobs:
             dist/BETONG-macOS.zip
             dist/BETONG-macOS-AppleSilicon.zip
             dist/BETONG-macOS-Intel.zip
+          retention-days: 1
+
+      - name: Ladda upp BETONG XL
+        uses: actions/upload-artifact@v4
+        with:
+          name: BETONG-XL-macOS
+          path: |
+            dist/BETONG-XL-macOS-AppleSilicon.zip
+            dist/BETONG-XL-macOS-Intel.zip
+          if-no-files-found: ignore
           retention-days: 1
 
   windows:
@@ -135,20 +158,31 @@ jobs:
       - name: Paketera
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist/BETONG | Out-Null
           foreach ($m in $env:MASKINER.Split(' ')) {
+            $d = if ($m -eq 'BetongXL') { 'BETONG-XL' } else { 'BETONG' }
+            New-Item -ItemType Directory -Force "dist/$d" | Out-Null
+            if ($d -ne 'BETONG') { Copy-Item dist/BETONG/*.pdf "dist/$d/" -ErrorAction SilentlyContinue }
             $ART = "build/${m}_artefacts/Release"
-            Copy-Item -Recurse "$ART/VST3/*.vst3" dist/BETONG/
-            Copy-Item "$ART/Standalone/*.exe" dist/BETONG/
+            Copy-Item -Recurse "$ART/VST3/*.vst3" "dist/$d/"
+            Copy-Item "$ART/Standalone/*.exe" "dist/$d/"
+            Copy-Item scripts/installera.bat "dist/$d/"
+            Compress-Archive -Path "dist/$d" -DestinationPath "dist/$d-Windows.zip"
           }
-          Copy-Item scripts/installera.bat dist/BETONG/
-          Compress-Archive -Path dist/BETONG -DestinationPath dist/BETONG-Windows.zip
+          Get-ChildItem dist/*.zip | ForEach-Object { "{0}: {1} MB" -f $_.Name, [math]::Round($_.Length / 1MB) }
 
       - name: Ladda upp
         uses: actions/upload-artifact@v4
         with:
           name: BETONG-Windows
           path: dist/BETONG-Windows.zip
+          retention-days: 1
+
+      - name: Ladda upp BETONG XL
+        uses: actions/upload-artifact@v4
+        with:
+          name: BETONG-XL-Windows
+          path: dist/BETONG-XL-Windows.zip
+          if-no-files-found: ignore
           retention-days: 1
 
   linux:
@@ -176,20 +210,31 @@ jobs:
 
       - name: Paketera
         run: |
-          mkdir -p dist/BETONG
           for t in Betong BetongXL; do
-            cp -R build/${t}_artefacts/Release/VST3/*.vst3 dist/BETONG/
-            cp -R build/${t}_artefacts/Release/LV2/*.lv2 dist/BETONG/
+            if [ $t = BetongXL ]; then d=BETONG-XL; else d=BETONG; fi
+            mkdir -p dist/$d
+            [ $d != BETONG ] && cp dist/BETONG/*.pdf dist/$d/ 2>/dev/null || true
+            cp -R build/${t}_artefacts/Release/VST3/*.vst3 dist/$d/
+            cp -R build/${t}_artefacts/Release/LV2/*.lv2 dist/$d/
+            cp scripts/installera-linux.sh dist/$d/
+            chmod +x dist/$d/installera-linux.sh
+            (cd dist && zip -q -r -y $d-Linux.zip $d)
           done
-          cp scripts/installera-linux.sh dist/BETONG/
-          chmod +x dist/BETONG/installera-linux.sh
-          cd dist && zip -r -y BETONG-Linux.zip BETONG
+          ls -la dist/*.zip
 
       - name: Ladda upp
         uses: actions/upload-artifact@v4
         with:
           name: BETONG-Linux
           path: dist/BETONG-Linux.zip
+
+      - name: Ladda upp BETONG XL
+        uses: actions/upload-artifact@v4
+        with:
+          name: BETONG-XL-Linux
+          path: dist/BETONG-XL-Linux.zip
+          if-no-files-found: ignore
+          retention-days: 1
 
   # Varje bygge på main blir en release, så att
   # .../releases/latest/download/BETONG-macOS.zip och BETONG-Windows.zip
