@@ -371,12 +371,12 @@ private:
     juce::TextButton lowTab[6];
    #if BETONG_XL
     // HYBRID-fliken: syntrösten på vald pad
-    Knob kBlend, kTon, kKar, kLen;
-    juce::ComboBox engBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> engAtt;
+    Knob kBlend, kTon, kKar, kLen, kSDjup, kSStorl;
+    juce::ComboBox engBox, smodeBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> engAtt, smodeAtt;
     DiceButton hybridDice { "PAD" }, hybridDiceAll { "ALLA", true };
     juce::TextButton synthOnly { "BARA SYNT" }, sampleOnly { "BARA SAMPEL" };
-    juce::Rectangle<int> hybridArea, hybridInfo;
+    juce::Rectangle<int> hybridArea, hybridInfo, sampleModeArea, sampleModeHint;
     int shownXlPad = -1;
    #endif
     // BETONG 3: LEVANDE-fliken

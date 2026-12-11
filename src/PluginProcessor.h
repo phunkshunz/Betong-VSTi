@@ -180,7 +180,18 @@ private:
         float dark = 0.0f, lpC = 0.0f, lpL = 0.0f, lpR = 0.0f;   // FRIKTION: mörkare spökslag
         float att = 1.0f, attStep = 1.0f;   // mjuk start när en slice börjar mitt i ett ljud
         double edge = 1.0;                  // mjukt slut (i källsamplar) innan slicens gräns
+       #if BETONG_XL
+        // XL: sampellägen. 0 klassiskt, 1 fas-warp, 2 klonare, 3 korn
+        int smode = 0;
+        double wPh = 0, wInc = 0, wDepth = 0;                       // fas-warp
+        double cBase = 0, cOff = 0, cSeg = 1, cFade = 1; int cLeft = 0; bool cFirst = true;  // klonare
+        double gSrc = 0, gSpeed = 1, gLen = 1, gSpray = 0;          // korn
+        double gPh[2] {}, gStart[2] {}; bool gOn[2] {}, gFirst = true; juce::uint32 gRng = 1;
+       #endif
     };
+   #if BETONG_XL
+    void renderModeVoice (Voice& v, float* oL, float* oR, int numSamples);
+   #endif
     // flags: 1 = spela baklänges (växlar padens läge), 2 = kort slag (glitch)
     void startVoice (int pad, int lane, float gain, int offset, bool chokeLane, float semi = 0.0f, int flags = 0,
                      float decayMul = 1.0f, float dark = 0.0f);
@@ -333,7 +344,8 @@ private:
 
    #if BETONG_XL
     struct XlParams { std::atomic<float>* eng; std::atomic<float>* blend; std::atomic<float>* ton;
-                      std::atomic<float>* kar; std::atomic<float>* len; };
+                      std::atomic<float>* kar; std::atomic<float>* len;
+                      std::atomic<float>* smode; std::atomic<float>* sdjup; std::atomic<float>* sstorl; };
     std::array<XlParams, betong::kPads> xp {};
     std::array<betong::xl::SynthVoice, 32> xlVoices;
     juce::uint32 xlSeed = 0x51A7u;

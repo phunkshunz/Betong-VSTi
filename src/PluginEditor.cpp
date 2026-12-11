@@ -2051,6 +2051,12 @@ BetongContent::BetongContent (BetongProcessor& p)
         kTon.slider.setTooltip (utf8 ("TON: syntens tonhöjd, ±12 halvtoner. Padens PITCH flyttar både sampel och synt."));
         kKar.slider.setTooltip (utf8 ("KARAKTÄR: olika per motor. Kick: drive och tonfall. Hats: brus. Clap: spridning. Knack: trä till metall. FM-klocka: ratio. Chip: färre bitar."));
         kLen.slider.setTooltip (utf8 ("LÄNGD: hur länge synten klingar. Mitten = motorns egen längd."));
+        for (auto [i, n] : { std::pair<int, const char*> { 1, "KLASSISK" }, { 2, "FAS-WARP" }, { 3, "KLONARE" }, { 4, "KORN" } }) smodeBox.addItem (utf8 (n), i);
+        smodeBox.setTooltip (utf8 ("SAMPELLÄGE: KLASSISK spelar samplet rakt. FAS-WARP låter läshuvudet svaja i ljudfrekvens (metalliskt grus). KLONARE upprepar början 2-8 gånger innan resten spelar. KORN sträcker ut ljudet med korn utan att ändra tonhöjden."));
+        kSDjup.setAccent (cold);
+        kSDjup.slider.setTooltip (utf8 ("DJUP: FAS-WARP hur mycket det svajar, KLONARE hur många kloner, KORN hur utsträckt och spritt."));
+        kSStorl.setAccent (cold);
+        kSStorl.slider.setTooltip (utf8 ("STORLEK: FAS-WARP från ljust gnissel till låg vobbel, KLONARE klonens längd, KORN kornens längd."));
         hybridDice.setTooltip (utf8 ("Slumpa syntrösten på vald pad: motor efter padens roll, blend, ton och karaktär."));
         hybridDiceAll.setTooltip (utf8 ("Slumpa syntrösterna på alla 16 pads. Ångra finns uppe till höger."));
         hybridDice.onClick = [this] { proc.randomHybrid (proc.selectedPad); proc.triggerPad (proc.selectedPad); };
@@ -2059,7 +2065,7 @@ BetongContent::BetongContent (BetongProcessor& p)
         sampleOnly.setTooltip (utf8 ("Blend 0: padden spelar bara samplet, som i BETONG"));
         synthOnly.onClick = [this] { proc.setParam (BetongProcessor::padId (proc.selectedPad, "blend"), 1.0f); proc.triggerPad (proc.selectedPad); };
         sampleOnly.onClick = [this] { proc.setParam (BetongProcessor::padId (proc.selectedPad, "blend"), 0.0f); proc.triggerPad (proc.selectedPad); };
-        for (auto* c : std::initializer_list<juce::Component*> { &kBlend, &kTon, &kKar, &kLen, &engBox, &hybridDice, &hybridDiceAll, &synthOnly, &sampleOnly })
+        for (auto* c : std::initializer_list<juce::Component*> { &kBlend, &kTon, &kKar, &kLen, &engBox, &hybridDice, &hybridDiceAll, &synthOnly, &sampleOnly, &smodeBox, &kSDjup, &kSStorl })
             addChildComponent (*c);
        #endif
         if (! kIsSmidet) setLowPage (0);
@@ -2143,7 +2149,7 @@ void BetongContent::setLowPage (int page)
     lowPage = page;
     for (int i = 0; i < kLowTabs; ++i) lowTab[i].setToggleState (i == page, juce::dontSendNotification);
    #if BETONG_XL
-    for (auto* c : std::initializer_list<juce::Component*> { &kBlend, &kTon, &kKar, &kLen, &engBox, &hybridDice, &hybridDiceAll, &synthOnly, &sampleOnly })
+    for (auto* c : std::initializer_list<juce::Component*> { &kBlend, &kTon, &kKar, &kLen, &engBox, &hybridDice, &hybridDiceAll, &synthOnly, &sampleOnly, &smodeBox, &kSDjup, &kSStorl })
         c->setVisible (page == 4);
    #endif
     for (auto* c : std::initializer_list<juce::Component*> { &kLiv, &kUtbrott, &fangaButton, &fangaLen, &navButton }) c->setVisible (page == 3);
@@ -2234,6 +2240,10 @@ void BetongContent::selectionChanged()
         kLen.attach (s, BetongProcessor::padId (p, "len"), utf8 ("LÄNGD"));
         engAtt.reset();
         engAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, BetongProcessor::padId (p, "eng"), engBox);
+        kSDjup.attach (s, BetongProcessor::padId (p, "sdjup"), "DJUP");
+        kSStorl.attach (s, BetongProcessor::padId (p, "sstorl"), "STORLEK");
+        smodeAtt.reset();
+        smodeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, BetongProcessor::padId (p, "smode"), smodeBox);
     }
    #endif
     for (auto& r : rows) r->refresh();
@@ -2412,6 +2422,15 @@ void BetongContent::paint (juce::Graphics& g)
         const int pad = proc.selectedPad;
         g.setColour (muted); g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
         g.drawText (utf8 ("SYNTRÖST · PAD ") + juce::String (pad + 1), hybridArea.withHeight (14), juce::Justification::centredLeft);
+        g.drawText (utf8 ("SAMPELLÄGE"), sampleModeArea.withY (hybridArea.getY()).withHeight (14), juce::Justification::centredLeft);
+        g.setColour (line);
+        g.drawVerticalLine (sampleModeArea.getX() - 9, (float) hybridArea.getY() + 2, (float) hybridArea.getBottom());
+        {
+            static const char* hints[4] = { "Samplet rakt", "Svajande läshuvud", "Början upprepas", "Utsträckt med korn" };
+            const int m = juce::jlimit (0, 3, (int) proc.getParam (BetongProcessor::padId (pad, "smode")));
+            g.setColour (muted); g.setFont (juce::FontOptions (10.0f));
+            g.drawFittedText (utf8 (hints[m]), sampleModeHint, juce::Justification::topLeft, 2, 1.0f);
+        }
         // blend-mätaren: sampel till vänster, synt till höger
         auto info = hybridInfo;
         const float bl = proc.getParam (BetongProcessor::padId (pad, "blend"));
@@ -2570,12 +2589,21 @@ void BetongContent::resized()
             hybridDice.setBounds (dr.removeFromLeft (82)); dr.removeFromLeft (6);
             hybridDiceAll.setBounds (dr);
             h.removeFromLeft (14);
-            for (auto* k : { &kBlend, &kTon, &kKar, &kLen }) k->setBounds (h.removeFromLeft (70));
-            h.removeFromLeft (14);
+            for (auto* k : { &kBlend, &kTon, &kKar, &kLen }) k->setBounds (h.removeFromLeft (66));
+            h.removeFromLeft (10);
             auto btn = h.removeFromLeft (104);
             synthOnly.setBounds (btn.removeFromTop (26)); btn.removeFromTop (6);
             sampleOnly.setBounds (btn.removeFromTop (26));
-            h.removeFromLeft (20);
+            h.removeFromLeft (18);
+            sampleModeArea = h.removeFromLeft (128 + 2 * 66);
+            {
+                auto sm = sampleModeArea;
+                auto col = sm.removeFromLeft (128);
+                smodeBox.setBounds (col.removeFromTop (24));
+                for (auto* k : { &kSDjup, &kSStorl }) k->setBounds (sm.removeFromLeft (66));
+                sampleModeHint = col.withTrimmedTop (6);
+            }
+            h.removeFromLeft (18);
             hybridInfo = h.withTrimmedRight (8);
         }
        #endif

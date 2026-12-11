@@ -58,6 +58,20 @@ int main (int argc, char** argv)
                 std::printf ("pad %d blend %.0f  energi %.2f  nollgenomgångar %.0f\n", pad + 1, bl, e, zc);
                 (void) c;
             }
+        // sampellägena på kicken och perc
+        for (int pad : { 0, 8 })
+            for (int sm = 0; sm < 4; ++sm)
+            {
+                q.setParam (BetongProcessor::padId (pad, "blend"), 0.0f);
+                q.setParam (BetongProcessor::padId (pad, "smode"), (float) sm);
+                q.setParam (BetongProcessor::padId (pad, "sdjup"), 0.7f);
+                AudioBuffer<float> bb (2, 512); MidiBuffer m;
+                for (int k = 0; k < 200; ++k) q.processBlock (bb, m);
+                q.triggerPad (pad);
+                double e = 0; int last = 0; float pk = 0; bool nan = false;
+                for (int k = 0; k < 400; ++k) { q.processBlock (bb, m); for (int i = 0; i < 512; ++i) { float x = bb.getSample (0, i); nan |= ! std::isfinite (x); e += x * x; pk = std::max (pk, std::abs (x)); if (std::abs (x) > 0.001f) last = k * 512 + i; } }
+                std::printf ("pad %d läge %d  energi %.2f  topp %.2f  hörs %d ms%s\n", pad + 1, sm, e, pk, last / 48, nan ? " NAN" : "");
+            }
         return 0;
     }
     PH ph; BetongProcessor p; p.setPlayHead (&ph);

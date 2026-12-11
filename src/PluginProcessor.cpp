@@ -197,6 +197,10 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             f (BetongProcessor::padId (p, "ton"), n + "ton", { -12.0f, 12.0f, 0.01f }, betong::xl::kDefaultTon[p], Unit::Semi);
             f (BetongProcessor::padId (p, "kar"), n + String::fromUTF8 ("karaktär"), { 0.0f, 1.0f }, 0.5f);
             f (BetongProcessor::padId (p, "len"), n + String::fromUTF8 ("längd"), { 0.0f, 1.0f }, 0.5f);
+            c (BetongProcessor::padId (p, "smode"), n + String::fromUTF8 ("sampelläge"),
+               StringArray { "KLASSISK", "FAS-WARP", "KLONARE", "KORN" }, 0);
+            f (BetongProcessor::padId (p, "sdjup"), n + "sampel djup", { 0.0f, 1.0f }, 0.5f);
+            f (BetongProcessor::padId (p, "sstorl"), n + "sampel storlek", { 0.0f, 1.0f }, 0.5f);
         }
     }
    #endif
@@ -246,7 +250,8 @@ BetongProcessor::BetongProcessor()
    #if BETONG_XL
     for (int p = 0; p < kPads; ++p)
         xp[(size_t) p] = { raw (padId (p, "eng")), raw (padId (p, "blend")), raw (padId (p, "ton")),
-                           raw (padId (p, "kar")), raw (padId (p, "len")) };
+                           raw (padId (p, "kar")), raw (padId (p, "len")),
+                           raw (padId (p, "smode")), raw (padId (p, "sdjup")), raw (padId (p, "sstorl")) };
    #endif
 
     // Startläge: rena grundkitet, grundmönstret och fuktigt betonggolv
@@ -692,6 +697,39 @@ void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, boo
     v.attStep = 1.0f / (float) juce::jmax (1.0, 0.001 * sr);
     // och tonas ut de sista 3 ms före gränsen (viktigt baklänges: där slutar ljudet i själva slaget)
     v.edge = juce::jmax (1.0, juce::jmin (0.003 * s->sampleRate, (double) (end - start) * 0.25));
+   #if BETONG_XL
+    {
+        const auto& x = xp[(size_t) pad];
+        v.smode = juce::jlimit (0, 3, (int) x.smode->load());
+        const double depth = juce::jlimit (0.0f, 1.0f, x.sdjup->load());
+        const double size = juce::jlimit (0.0f, 1.0f, x.sstorl->load());
+        const double srcSr = s->sampleRate, len = (double) (end - start);
+        if (v.smode == 1)        // FAS-WARP: läshuvudet svajar i ljudfrekvens, ger metalliskt grus
+        {
+            const double fw = 2000.0 * std::pow (25.0 / 2000.0, size);   // STORLEK: 2 kHz ner till 25 Hz
+            v.wInc = juce::MathConstants<double>::twoPi * fw / sr;
+            v.wDepth = depth * depth * 90.0 * srcSr / 48000.0 * std::sqrt (std::abs (v.inc));
+            v.wPh = 0.0;
+        }
+        else if (v.smode == 2)   // KLONARE: början av ljudet upprepas 2-8 gånger, sedan spelar resten
+        {
+            v.cSeg = juce::jmin (len * 0.5, (0.008 + std::pow (size, 1.5) * 0.15) * srcSr);
+            v.cLeft = 1 + juce::roundToInt (depth * 7.0);
+            v.cBase = v.pos; v.cOff = 0.0; v.cFirst = true;
+            v.cFade = juce::jmax (1.0, juce::jmin (0.0015 * srcSr, v.cSeg * 0.2));
+        }
+        else if (v.smode == 3)   // KORN: korn som sträcker ut ljudet utan att ändra tonhöjden
+        {
+            v.gLen = juce::jmax (32.0, juce::jmin (len, (0.012 + std::pow (size, 1.5) * 0.2) * srcSr));
+            v.gSpeed = v.inc * (1.0 - 0.97 * depth);
+            v.gSpray = depth * 0.5 * v.gLen;
+            v.gSrc = v.pos;
+            v.gPh[0] = 0.0; v.gPh[1] = 0.0; v.gStart[0] = v.pos; v.gStart[1] = v.pos;
+            v.gOn[0] = true; v.gOn[1] = false; v.gFirst = true;
+            v.gRng = xlSeed = xlSeed * 1664525u + 1013904223u;
+        }
+    }
+   #endif
     *target = v;
     padHits[(size_t) pad].fetch_add (1);
 }
@@ -709,6 +747,9 @@ void BetongProcessor::renderVoices (int numSamples)
         const int lo = v.start, hi = v.end - 1;
 
         if (v.delay >= numSamples) { v.delay -= numSamples; continue; } // svaj: slaget kommer i ett senare block
+       #if BETONG_XL
+        if (v.smode != 0) { renderModeVoice (v, oL, oR, numSamples); v.delay = 0; continue; }
+       #endif
         for (int i = v.delay; i < numSamples; ++i)
         {
             const int idx = (int) std::floor (v.pos);
@@ -782,6 +823,113 @@ void BetongProcessor::startSynthVoice (int pad, int lane, float gain, int offset
     target->gr = std::sin ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.4142f;
 }
 
+// Sampellägena FAS-WARP, KLONARE och KORN. Samma decay, release, mjuka kanter och mörka spökslag
+// som det klassiska läget; bara var läshuvudet läser skiljer.
+void BetongProcessor::renderModeVoice (Voice& v, float* oL, float* oR, int numSamples)
+{
+    const float* inL = v.s->data.getReadPointer (0);
+    const float* inR = v.s->data.getNumChannels() > 1 ? v.s->data.getReadPointer (1) : inL;
+    const int lo = v.start, hi = v.end - 1;
+    const double dir = v.inc >= 0.0 ? 1.0 : -1.0;
+    auto read = [&] (double p, float& l, float& r)
+    {
+        p = juce::jlimit ((double) lo, (double) hi, p);
+        const int idx = (int) std::floor (p);
+        const float fr = (float) (p - idx);
+        const int i0 = juce::jmax (lo, idx - 1), i2 = juce::jmin (hi, idx + 1), i3 = juce::jmin (hi, idx + 2);
+        auto herm = [fr] (float y0, float y1, float y2, float y3)
+        {
+            const float c1 = 0.5f * (y2 - y0);
+            const float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+            const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+            return ((c3 * fr + c2) * fr + c1) * fr + y1;
+        };
+        l = herm (inL[i0], inL[idx], inL[i2], inL[i3]);
+        r = herm (inR[i0], inR[idx], inR[i2], inR[i3]);
+    };
+    auto rnd = [&v]() { v.gRng = v.gRng * 1664525u + 1013904223u; return (double) (v.gRng >> 8) / 8388608.0 - 1.0; };
+
+    for (int i = v.delay; i < numSamples; ++i)
+    {
+        if (v.pos < lo || v.pos > hi || v.samplesLeft-- <= 0) { v.s = nullptr; break; }
+        float l = 0.0f, r = 0.0f;
+        if (v.smode == 1)
+        {
+            read (v.pos + v.wDepth * std::sin (v.wPh), l, r);
+            v.wPh += v.wInc; if (v.wPh > juce::MathConstants<double>::twoPi) v.wPh -= juce::MathConstants<double>::twoPi;
+            v.pos += v.inc;
+        }
+        else if (v.smode == 2)
+        {
+            if (v.cLeft > 0)
+            {
+                read (v.cBase + v.cOff, l, r);
+                const double a = std::abs (v.cOff);
+                // korta toningar i varje klons kanter mot klick (inte i allra första anslaget)
+                float w = (float) juce::jmin (1.0, (v.cSeg - a) / v.cFade);
+                if (! v.cFirst) w = juce::jmin (w, (float) (a / v.cFade));
+                l *= w; r *= w;
+                v.cOff += v.inc;
+                if (std::abs (v.cOff) >= v.cSeg)
+                {
+                    v.cOff = 0.0; v.cFirst = false;
+                    if (--v.cLeft == 0) { v.pos = v.cBase + dir * v.cSeg; v.att = 0.0f; }   // klart: resten av ljudet spelar, tonas in
+                }
+            }
+            else
+            {
+                read (v.pos, l, r);
+                v.pos += v.inc;
+            }
+        }
+        else
+        {
+            for (int k = 0; k < 2; ++k)
+            {
+                if (! v.gOn[k]) continue;
+                float gl = 0.0f, gr = 0.0f;
+                read (v.gStart[k] + dir * v.gPh[k] * v.gLen, gl, gr);
+                const double ph = v.gPh[k];
+                // första kornet börjar fullt, så att anslaget finns kvar
+                const float w = (v.gFirst && k == 0 && ph < 0.5) ? 1.0f : (float) juce::square (std::sin (juce::MathConstants<double>::pi * ph));
+                l += gl * w; r += gr * w;
+                v.gPh[k] += std::abs (v.inc) / v.gLen;
+                if (k == 0 && v.gFirst && ph < 0.5 && v.gPh[0] >= 0.5)
+                {
+                    v.gOn[1] = true; v.gPh[1] = 0.0; v.gStart[1] = v.gSrc + rnd() * v.gSpray;
+                }
+                if (v.gPh[k] >= 1.0)
+                {
+                    v.gPh[k] -= 1.0;
+                    if (k == 0) v.gFirst = false;
+                    v.gStart[k] = v.gSrc + rnd() * v.gSpray;
+                }
+            }
+            v.gSrc += v.gSpeed;
+            v.pos = v.gSrc;
+        }
+
+        if (v.dark > 0.0f)
+        {
+            v.lpL += (l - v.lpL) * v.lpC; v.lpR += (r - v.lpR) * v.lpC;
+            l += (v.lpL - l) * v.dark; r += (v.lpR - r) * v.dark;
+        }
+        float edgeG = v.att;
+        if (v.att < 1.0f) v.att = juce::jmin (1.0f, v.att + v.attStep);
+        if (v.smode != 2 || v.cLeft == 0)
+        {
+            const double rem = v.inc >= 0.0 ? (double) hi - v.pos : v.pos - (double) lo;
+            if (rem < v.edge) edgeG *= (float) juce::jmax (0.0, rem / v.edge);
+        }
+        const float g = v.gain * v.amp * v.fade * edgeG;
+        oL[i] += l * g * v.gl;
+        oR[i] += r * g * v.gr;
+        v.amp *= v.decayCoef;
+        if (v.releasing) { v.fade -= v.fadeStep; if (v.fade <= 0.0f) { v.s = nullptr; break; } }
+        if (v.amp < 0.0001f) { v.s = nullptr; break; }
+    }
+}
+
 void BetongProcessor::renderSynthVoices (int numSamples)
 {
     for (auto& v : xlVoices)
@@ -813,6 +961,11 @@ void BetongProcessor::randomHybrid (int pad)
     setParam (padId (pad, "ton"), (float) (rng.nextInt (13) - 6));
     setParam (padId (pad, "kar"), rng.nextFloat());
     setParam (padId (pad, "len"), 0.25f + rng.nextFloat() * 0.5f);
+    // ibland ett sampelläge, oftast klassiskt
+    const float m = rng.nextFloat();
+    setParam (padId (pad, "smode"), m < 0.6f ? 0.0f : (float) (1 + rng.nextInt (3)));
+    setParam (padId (pad, "sdjup"), 0.2f + rng.nextFloat() * 0.6f);
+    setParam (padId (pad, "sstorl"), rng.nextFloat());
 }
 
 void BetongProcessor::randomHybridAll()
