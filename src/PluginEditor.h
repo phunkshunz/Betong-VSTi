@@ -367,7 +367,7 @@ private:
     juce::TooltipWindow tooltips { this, 700 };
     int sidePage = 0;   // 0 filter, 1 euklid, 2 motor
     // den nedre delen: FRIKTION, EFFEKTER och SPELA i flikar
-    static constexpr int kLowTabs = betong::kIsXl ? 5 : 4;   // XL: + HYBRID
+    static constexpr int kLowTabs = betong::kIsXl ? 6 : 4;   // XL: + HYBRID och PERFORMANCE
     juce::TextButton lowTab[6];
    #if BETONG_XL
     // HYBRID-fliken: syntrösten på vald pad
@@ -377,6 +377,14 @@ private:
     DiceButton hybridDice { "PAD" }, hybridDiceAll { "ALLA", true };
     juce::TextButton synthOnly { "BARA SYNT" }, sampleOnly { "BARA SAMPEL" };
     juce::Rectangle<int> hybridArea, hybridInfo, sampleModeArea, sampleModeHint;
+    // PERFORMANCE-fliken
+    std::array<juce::TextButton, betong::kLanes> rollButtons;
+    juce::ComboBox rollRate;
+    juce::Slider rampSlider;
+    std::array<juce::TextButton, 3> loopButtons;
+    std::array<juce::TextButton, 4> holdButtons;
+    juce::Rectangle<int> perfArea, perfRollArea, perfLoopArea, perfHoldArea;
+    std::vector<juce::Component*> perfComponents();
     int shownXlPad = -1;
    #endif
     // BETONG 3: LEVANDE-fliken

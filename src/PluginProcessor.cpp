@@ -326,6 +326,8 @@ void BetongProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto& v : voices) v.s = nullptr;
    #if BETONG_XL
     for (auto& v : xlVoices) v.active = false;
+    brakeRing.setSize (2, (int) (sr * 4.0) + 8); brakeRing.clear(); brakeW = 0; braking = false; brakeMix = 0.0f;
+    loopLenActive = 0; perfDive = 0.0f; rollTicks.fill (0);
    #endif
     pumpBuf.assign ((size_t) maxBlock, 1.0f);
     glueBuf.assign ((size_t) maxBlock, 1.0f);
@@ -611,7 +613,8 @@ void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, boo
     const int start = s != nullptr ? slot.start.load() : 0;
     const int end = s != nullptr ? juce::jmin (slot.end.load(), s->data.getNumSamples()) : 0;
     const bool hasSample = s != nullptr && end - start >= 4;
-    const float blend = juce::jlimit (0.0f, 1.0f, xp[(size_t) pad].blend->load());
+    const int hold = perfHold.load();
+    const float blend = (hold & HoldSynt) ? 1.0f : (hold & HoldSampel) ? 0.0f : juce::jlimit (0.0f, 1.0f, xp[(size_t) pad].blend->load());
     const bool doSample = hasSample && blend < 0.999f;
     const bool doSynth = blend > 0.001f || ! hasSample;
    #else
@@ -817,7 +820,7 @@ void BetongProcessor::startSynthVoice (int pad, int lane, float gain, int offset
     xlSeed = xlSeed * 1664525u + 1013904223u;
     target->start ((int) x.eng->load(), (float) sr, prm.pitch->load() + semi, x.ton->load(), kar, len, xlSeed);
     target->pad = pad; target->lane = lane; target->delay = offset;
-    target->gain = gain * juce::Decibels::decibelsToGain (prm.vol->load(), -30.0f);
+    target->gain = gain * 0.8f * juce::Decibels::decibelsToGain (prm.vol->load(), -30.0f);   // 0.8: synten i nivå med samplen
     const float pan = prm.pan->load();
     target->gl = std::cos ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.4142f;
     target->gr = std::sin ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.4142f;
@@ -1223,6 +1226,9 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
         }
 
         if (lane.mute || (anySolo && ! lane.solo)) continue;
+       #if BETONG_XL
+        if ((perfRoll.load() >> li) & 1) continue;   // PERFORMANCE: rullningen tar över spåret
+       #endif
         const bool swingable = (spb % 2) == 0;
         const float laneSw = lp[(size_t) li].swing->load();
         float sw = laneSw >= 0.0f ? laneSw : swing;
@@ -1548,10 +1554,39 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         }
     }
 
+   #if BETONG_XL
+    const int perfHoldNow = perfHold.load();
+   #endif
     int done = 0;
     while (done < total)
     {
+       #if BETONG_XL
+        int n = juce::jmin (maxBlock, total - done);
+        // PERFORMANCE: LOOPA. Sekvensern läser en loop på 1, 2 eller 4 slag; tiden går vidare under,
+        // så när loopen släpps fortsätter låten där den skulle ha varit.
+        const double realPpq = ppq + (double) done / (sr * beatSec);
+        {
+            const int want = sequencing ? perfLoop.load() : 0;
+            if (want != loopLenActive)
+            {
+                if (want > 0)
+                {
+                    const double pos = loopMap (realPpq);
+                    loopStart = std::floor (pos / want + 1.0e-9) * want;
+                    loopAnchor = realPpq - (pos - loopStart);
+                }
+                loopLenActive = want;
+            }
+            if (loopLenActive > 0)
+            {
+                double r = std::fmod (realPpq - loopAnchor, (double) loopLenActive); if (r < 0.0) r += loopLenActive;
+                const int toEnd = (int) std::ceil (((double) loopLenActive - r) * sr * beatSec);
+                if (toEnd > 0 && toEnd < n) n = toEnd;   // blocket delas precis där loopen börjar om
+            }
+        }
+       #else
         const int n = juce::jmin (maxBlock, total - done);
+       #endif
         for (auto& b : laneBufs) b.clear (0, n);
         laneTriggered.fill (false);
         laneTrigAmount.fill (0.0f);
@@ -1591,11 +1626,48 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
         if (sequencing && ! seqOff)
         {
+           #if BETONG_XL
+            const double chunkPpq = loopMap (realPpq);
+           #else
             const double chunkPpq = ppq + (double) done / (sr * beatSec);
+           #endif
             midiEmit = true; midiEmitBase = done;
             runSequencer (n, chunkPpq, bpm);
             midiEmit = false;
         }
+
+       #if BETONG_XL
+        // PERFORMANCE: RULLA. Hållna spår slår i vald takt, i rutnätet, med stigande eller fallande styrka.
+        {
+            const int mask = perfRoll.load();
+            const double beats = (double) n / (sr * beatSec);
+            const double rp = sequencing ? realPpq : rollFreePpq;
+            rollFreePpq = sequencing ? realPpq + beats : rollFreePpq + beats;
+            if (mask != 0)
+            {
+                static const double rates[4] = { 2.0, 4.0, 8.0, 6.0 };
+                const double rt = rates[juce::jlimit (0, 3, perfRate.load())];
+                const float ramp = perfRamp.load();
+                for (auto t = (juce::int64) std::ceil (rp * rt - 1.0e-9); (double) t < (rp + beats) * rt; ++t)
+                {
+                    const int off = juce::jlimit (0, n - 1, (int) (((double) t / rt - rp) * sr * beatSec));
+                    for (int li = 0; li < kLanes; ++li)
+                    {
+                        if (! ((mask >> li) & 1)) continue;
+                        const float f = juce::jmin (1.0f, (float) rollTicks[(size_t) li] * std::abs (ramp) / 16.0f);
+                        const float g = ramp > 0.01f ? 0.3f + 0.7f * f : (ramp < -0.01f ? 1.0f - 0.8f * f : 0.85f);
+                        ++rollTicks[(size_t) li];
+                        const int pad = audioPattern.lanes[(size_t) li].pad;
+                        startVoice (pad, li, g, off, true);
+                        laneTriggered[(size_t) li] = true;
+                        laneTrigAmount[(size_t) li] = juce::jmax (laneTrigAmount[(size_t) li], 0.4f + 0.6f * g);
+                        if (li == 0) kickHitAt = kickHitAt < 0 ? off : juce::jmin (kickHitAt, off);
+                    }
+                }
+            }
+            for (int li = 0; li < kLanes; ++li) if (! ((mask >> li) & 1)) rollTicks[(size_t) li] = 0;
+        }
+       #endif
 
         renderVoices (n);
 
@@ -1772,8 +1844,20 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const auto* rm = rumbleOut.getReadPointer (0);
 
         // master: DJ-svep, grus, bas-mono, stutter, clipper
+       #if BETONG_XL
+        // PERFORMANCE: DYK drar ner master-filtret under ett taktslag, släpps snabbt tillbaka
+        {
+            const float target = (perfHoldNow & HoldDyk) ? 1.0f : 0.0f;
+            const float k = 1.0f - std::exp (-(float) n / (float) (sr * beatSec * (target > perfDive ? 0.6 : 0.15)));
+            perfDive += (target - perfDive) * k;
+            if (perfDive < 1.0e-4f) perfDive = 0.0f;
+        }
+        const float xlDive = perfDive * 0.92f;
+       #else
+        constexpr float xlDive = 0.0f;
+       #endif
         const float sweepTarget = juce::jlimit (-1.0f, 1.0f, pSweep->load() + (motorOn ? motor::masterSweep (ms, mw) : 0.0f)
-                                                         - (ubType == 1 ? 0.55f * ubDepth * ubW : 0.0f));   // UTBROTT: FILTERDYK
+                                                         - (ubType == 1 ? 0.55f * ubDepth * ubW : 0.0f) - xlDive);   // UTBROTT: FILTERDYK
         float sweep = sweepSmoothed.load();
         const float mcrush = pMCrush->load();
         const float clip = juce::jmin (1.0f, pClip->load() + pHammer->load() * 0.25f);
@@ -1849,6 +1933,34 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         stutter.process (outL, outR, n, pStutter->load() > 0.5f || ubStut,
                          ubStut && pStutter->load() <= 0.5f ? (int) (0.125 * beatSec * sr) : (int) (kStutterBeats[stIdx] * beatSec * sr));
 
+       #if BETONG_XL
+        // PERFORMANCE: BROMS. Bandstopp: mixen spelas ur ett band som saktar in till stillastående.
+        {
+            const int size = brakeRing.getNumSamples();
+            auto* bl = brakeRing.getWritePointer (0); auto* br = brakeRing.getWritePointer (1);
+            const bool want = (perfHoldNow & HoldBroms) != 0;
+            if (want && ! braking) { braking = true; brakePos = (double) brakeW; brakeRate = 1.0; }
+            const double k = std::exp (-1.0 / (0.45 * beatSec * sr));     // farten halveras ungefär var tredjedels slag
+            const float mixStep = 1.0f / (float) (0.008 * sr);
+            for (int i = 0; i < n; ++i)
+            {
+                bl[brakeW] = outL[i]; br[brakeW] = outR[i];
+                if (++brakeW >= size) brakeW = 0;
+                if (braking || brakeMix > 0.0f)
+                {
+                    if (braking) { brakeRate *= k; brakePos += brakeRate; if (brakePos >= size) brakePos -= size; }
+                    const int i0 = (int) brakePos, i1 = (i0 + 1) % size;
+                    const float fr = (float) (brakePos - i0);
+                    const float fade = (float) juce::jmin (1.0, brakeRate * 6.0);   // tyst när bandet står
+                    const float yl = (bl[i0] + (bl[i1] - bl[i0]) * fr) * fade, yr = (br[i0] + (br[i1] - br[i0]) * fr) * fade;
+                    brakeMix = want ? juce::jmin (1.0f, brakeMix + mixStep) : juce::jmax (0.0f, brakeMix - mixStep);
+                    outL[i] += (yl - outL[i]) * brakeMix; outR[i] += (yr - outR[i]) * brakeMix;
+                }
+            }
+            if (! want && braking && brakeMix <= 0.0f) braking = false;
+            if (! want) braking = braking && brakeMix > 0.0f;
+        }
+       #endif
         for (int i = 0; i < n; ++i)
         {
             outL[i] = (clip > 0.01f ? fastTanh (outL[i] * clipG) * clipNorm : juce::jlimit (-1.0f, 1.0f, outL[i])) * outGain;

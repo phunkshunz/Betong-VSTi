@@ -77,6 +77,7 @@ int main (int argc, char** argv)
     PH ph; BetongProcessor p; p.setPlayHead (&ph);
     p.setRateAndBufferSizeDetails (48000, 512); p.prepareToPlay (48000, 512);
     p.setParam ("mOn", 0.0f);   // samma mönster hela tiden, så att skillnaden hörs
+    std::printf ("läge %s\n", mode.toRawUTF8());
     const int perBar = (int) (4 * 60.0 / 130 * 48000);
     const int bars = 24;
     AudioBuffer<float> b (2, 512), all (2, perBar * bars); all.clear();
@@ -85,13 +86,27 @@ int main (int argc, char** argv)
     {
         for (int i = 0; i < betong::kPads; ++i) p.setParam (BetongProcessor::padId (i, "blend"), blend);
     };
+    const bool perf = mode == "perf";
+    int setBar = -1;
     while (bar < bars)
     {
-        if (n % perBar == 0)
+        if (bar != setBar)   // en gång per takt (blocken går inte jämnt upp i takterna)
         {
-            if (bar == 0) setAll (0.0f);          // 0-7: som BETONG
-            if (bar == 8) setAll (0.5f);          // 8-15: sampel + synt
-            if (bar == 16) setAll (1.0f);         // 16-23: ren synt
+            setBar = bar;
+            if (! perf)
+            {
+                if (bar == 0) setAll (0.0f);          // 0-7: som BETONG
+                if (bar == 8) setAll (0.5f);          // 8-15: sampel + synt
+                if (bar == 16) setAll (1.0f);         // 16-23: ren synt
+            }
+            else
+            {
+                // PERFORMANCE: rulla, loopa, broms och dyk
+                p.perfRoll.store (bar == 4 ? 0b100 : (bar == 5 ? 0b110 : 0));
+                p.perfRamp.store (0.8f);
+                p.perfLoop.store (bar >= 8 && bar < 11 ? 1 : (bar == 11 ? 2 : 0));
+                p.perfHold.store (bar == 14 ? BetongProcessor::HoldBroms : bar == 17 ? BetongProcessor::HoldDyk : bar == 20 ? BetongProcessor::HoldSynt : 0);
+            }
         }
         MidiBuffer m; p.processBlock (b, m); ph.s += 512;
         for (int i = 0; i < 512 && n < all.getNumSamples(); ++i, ++n)
@@ -100,7 +115,7 @@ int main (int argc, char** argv)
             all.setSample (0, (int) n, x); all.setSample (1, (int) n, b.getSample (1, i));
             if ((n + 1) % perBar == 0)
             {
-                if (bar % 4 == 3) std::printf ("takt %2d  rms %.3f  topp %.2f\n", bar, std::sqrt (s2 / (perBar * 4)), pk), s2 = 0, pk = 0;
+                if (perf || bar % 4 == 3) std::printf ("takt %2d  rms %.3f  topp %.2f\n", bar, std::sqrt (s2 / (perBar * (perf ? 1 : 4))), pk), s2 = 0, pk = 0;
                 ++bar;
             }
         }

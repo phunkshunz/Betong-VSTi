@@ -2067,6 +2067,73 @@ BetongContent::BetongContent (BetongProcessor& p)
         sampleOnly.onClick = [this] { proc.setParam (BetongProcessor::padId (proc.selectedPad, "blend"), 0.0f); proc.triggerPad (proc.selectedPad); };
         for (auto* c : std::initializer_list<juce::Component*> { &kBlend, &kTon, &kKar, &kLen, &engBox, &hybridDice, &hybridDiceAll, &synthOnly, &sampleOnly, &smodeBox, &kSDjup, &kSStorl })
             addChildComponent (*c);
+
+        // PERFORMANCE: håll för att rulla ett spår, loopa sekvensern, och fyra mangel-knappar att hålla
+        lowTab[5].setTooltip (utf8 ("PERFORMANCE: rulla spår, loopa och mangla live. Gjort för DJ-set och liveframträdanden."));
+        lowTab[5].setColour (juce::TextButton::buttonOnColourId, cold);
+        for (int i = 0; i < kLanes; ++i)
+        {
+            auto& b = rollButtons[(size_t) i];
+            b.setColour (juce::TextButton::buttonOnColourId, sodium);
+            b.setTooltip (utf8 ("Håll: spåret rullar i vald takt i stället för sitt mönster"));
+            b.onStateChange = [this, i]
+            {
+                const bool down = rollButtons[(size_t) i].isDown();
+                const int bit = 1 << i;
+                if (down) proc.perfRoll.fetch_or (bit); else proc.perfRoll.fetch_and (~bit);
+                rollButtons[(size_t) i].setToggleState (down, juce::dontSendNotification);
+            };
+        }
+        for (auto [id, n] : { std::pair<int, const char*> { 1, "1/8" }, { 2, "1/16" }, { 3, "1/32" }, { 4, "1/16T" } }) rollRate.addItem (n, id);
+        rollRate.setSelectedId (2, juce::dontSendNotification);
+        rollRate.onChange = [this] { proc.perfRate.store (rollRate.getSelectedId() - 1); };
+        rollRate.setTooltip (utf8 ("Hur tätt rullningen slår"));
+        rampSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+        rampSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        rampSlider.setRange (-1.0, 1.0, 0.01);
+        rampSlider.setValue (0.0, juce::dontSendNotification);
+        rampSlider.setDoubleClickReturnValue (true, 0.0);
+        rampSlider.setColour (juce::Slider::thumbColourId, sodium);
+        rampSlider.setColour (juce::Slider::trackColourId, line);
+        rampSlider.onValueChange = [this] { proc.perfRamp.store ((float) rampSlider.getValue()); repaint (perfRollArea); };
+        rampSlider.setTooltip (utf8 ("RAMP: åt vänster tonar rullningen ut, åt höger växer den. Mitten = jämn styrka."));
+        static const char* loopNames[3] = { "1 SLAG", "2 SLAG", "1 TAKT" };
+        static const int loopLens[3] = { 1, 2, 4 };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto& b = loopButtons[(size_t) i];
+            b.setButtonText (utf8 (loopNames[i]));
+            b.setColour (juce::TextButton::buttonOnColourId, cold);
+            b.setTooltip (utf8 ("LOOPA: sekvensern upprepar de senaste slagen. Tryck igen för att släppa; låten fortsätter där den skulle ha varit."));
+            b.onClick = [this, i]
+            {
+                const int len = loopLens[i];
+                const bool on = proc.perfLoop.load() != len;
+                proc.perfLoop.store (on ? len : 0);
+                for (int k = 0; k < 3; ++k) loopButtons[(size_t) k].setToggleState (on && k == i, juce::dontSendNotification);
+            };
+        }
+        static const char* holdNames[4] = { "DYK", "BROMS", "SYNT", "SAMPEL" };
+        static const char* holdTips[4] = { "Håll: master-filtret dyker under ett taktslag. Släpp: tillbaka.",
+                                           "Håll: bandstopp, hela mixen saktar in och stannar. Släpp: tillbaka direkt.",
+                                           "Håll: alla pads spelar bara syntrösten",
+                                           "Håll: alla pads spelar bara samplet" };
+        static const int holdBits[4] = { BetongProcessor::HoldDyk, BetongProcessor::HoldBroms, BetongProcessor::HoldSynt, BetongProcessor::HoldSampel };
+        for (int i = 0; i < 4; ++i)
+        {
+            auto& b = holdButtons[(size_t) i];
+            b.setButtonText (utf8 (holdNames[i]));
+            b.setColour (juce::TextButton::buttonOnColourId, i < 2 ? sodium : cold);
+            b.setTooltip (utf8 (holdTips[i]));
+            b.onStateChange = [this, i]
+            {
+                const bool down = holdButtons[(size_t) i].isDown();
+                const int bit = holdBits[i];
+                if (down) proc.perfHold.fetch_or (bit); else proc.perfHold.fetch_and (~bit);
+                holdButtons[(size_t) i].setToggleState (down, juce::dontSendNotification);
+            };
+        }
+        for (auto* c : perfComponents()) addChildComponent (*c);
        #endif
         if (! kIsSmidet) setLowPage (0);
     }
@@ -2144,6 +2211,18 @@ void BetongContent::showMorphMenu()
     });
 }
 
+#if BETONG_XL
+std::vector<juce::Component*> BetongContent::perfComponents()
+{
+    std::vector<juce::Component*> v;
+    for (auto& b : rollButtons) v.push_back (&b);
+    for (auto& b : loopButtons) v.push_back (&b);
+    for (auto& b : holdButtons) v.push_back (&b);
+    v.push_back (&rollRate); v.push_back (&rampSlider);
+    return v;
+}
+#endif
+
 void BetongContent::setLowPage (int page)
 {
     lowPage = page;
@@ -2151,6 +2230,7 @@ void BetongContent::setLowPage (int page)
    #if BETONG_XL
     for (auto* c : std::initializer_list<juce::Component*> { &kBlend, &kTon, &kKar, &kLen, &engBox, &hybridDice, &hybridDiceAll, &synthOnly, &sampleOnly, &smodeBox, &kSDjup, &kSStorl })
         c->setVisible (page == 4);
+    for (auto* c : perfComponents()) c->setVisible (page == 5);
    #endif
     for (auto* c : std::initializer_list<juce::Component*> { &kLiv, &kUtbrott, &fangaButton, &fangaLen, &navButton }) c->setVisible (page == 3);
     std::initializer_list<juce::Component*> fric { &pocketDice, &polyButton, &gridButton, &kPocket, &kTroghet, &kHuman, &kInterlock, &kMRatchet, &kVDecay, &kGlue };
@@ -2247,6 +2327,18 @@ void BetongContent::selectionChanged()
     }
    #endif
     for (auto& r : rows) r->refresh();
+   #if BETONG_XL
+    {
+        const auto pat = proc.getPattern();
+        for (int i = 0; i < kLanes; ++i)
+        {
+            // första ordet i ljudets namn, kort nog att få plats på knappen
+            auto nm = padName (proc, pat.lanes[(size_t) i].pad).toUpperCase().upToFirstOccurrenceOf (" ", false, false);
+            if (nm.length() > 6) nm = nm.substring (0, 6);
+            rollButtons[(size_t) i].setButtonText (juce::String (i + 1) + "\n" + nm);
+        }
+    }
+   #endif
     if (kIsSmidet)
     {
         for (int i = 0; i < kLanes; ++i) rows[(size_t) i]->setVisible (i == proc.selectedLane);
@@ -2456,6 +2548,19 @@ void BetongContent::paint (juce::Graphics& g)
                                : utf8 ("Sampel och synt tillsammans.");
         g.drawFittedText (msg, info, juce::Justification::topLeft, 2, 1.0f);
     }
+    if (lowPage == 5)
+    {
+        g.setColour (muted); g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText (utf8 ("RULLA · HÅLL ETT SPÅR"), perfRollArea.withY (perfArea.getY()).withHeight (14), juce::Justification::centredLeft);
+        g.drawText (utf8 ("LOOPA"), perfLoopArea.withY (perfArea.getY()).withHeight (14), juce::Justification::centredLeft);
+        g.drawText (utf8 ("MANGLA · HÅLL"), perfHoldArea.withY (perfArea.getY()).withHeight (14), juce::Justification::centredLeft);
+        g.setColour (line);
+        for (auto* r : { &perfLoopArea, &perfHoldArea }) g.drawVerticalLine (r->getX() - 8, (float) perfArea.getY() + 2, (float) perfArea.getBottom());
+        const float rv = (float) rampSlider.getValue();
+        g.setColour (muted); g.setFont (juce::FontOptions (9.0f, juce::Font::bold));
+        g.drawText (utf8 ("RAMP ") + (std::abs (rv) < 0.01f ? utf8 ("JÄMN") : rv > 0 ? utf8 ("VÄXER") : utf8 ("TONAR UT")),
+                    rampSlider.getBounds().translated (0, -12).withHeight (12), juce::Justification::centredLeft);
+    }
    #endif
 }
 
@@ -2605,6 +2710,34 @@ void BetongContent::resized()
             }
             h.removeFromLeft (18);
             hybridInfo = h.withTrimmedRight (8);
+        }
+        // PERFORMANCE: rulla (8 spår + takt + ramp), loopa och mangla
+        {
+            perfArea = a;
+            auto p = a.withTrimmedTop (16);
+            perfRollArea = p.removeFromLeft (8 * 64 + 6 + 96);
+            {
+                auto r = perfRollArea;
+                auto ctl = r.removeFromRight (96);
+                r.removeFromRight (6);
+                for (auto& b : rollButtons) { b.setBounds (r.removeFromLeft (64).reduced (2, 0).withHeight (juce::jmin (r.getHeight(), 62))); }
+                rollRate.setBounds (ctl.removeFromTop (24));
+                ctl.removeFromTop (16);
+                rampSlider.setBounds (ctl.removeFromTop (20));
+            }
+            p.removeFromLeft (16);
+            perfLoopArea = p.removeFromLeft (3 * 54);
+            {
+                auto r = perfLoopArea.withHeight (juce::jmin (perfLoopArea.getHeight(), 62));
+                for (auto& b : loopButtons) b.setBounds (r.removeFromLeft (54).reduced (2, 0));
+            }
+            p.removeFromLeft (16);
+            perfHoldArea = p;
+            {
+                auto r = perfHoldArea.withHeight (juce::jmin (perfHoldArea.getHeight(), 62));
+                const int w = r.getWidth() / 4;
+                for (auto& b : holdButtons) b.setBounds (r.removeFromLeft (w).reduced (2, 0));
+            }
         }
        #endif
 

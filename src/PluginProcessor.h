@@ -160,6 +160,13 @@ public:
     // BETONG XL: syntrösten på varje pad. Tärningen slumpar motor, blend och rattar för en pad.
     void randomHybrid (int pad);
     void randomHybridAll();
+    // PERFORMANCE: allt styrs live från panelen (eller MIDI) och sparas inte i projektet
+    std::atomic<int> perfRoll { 0 };       // bit per spår: rullar medan knappen hålls
+    std::atomic<int> perfRate { 1 };       // 0 = 1/8, 1 = 1/16, 2 = 1/32, 3 = 1/16T
+    std::atomic<float> perfRamp { 0.0f };  // -1 = rullningen tonar ut, +1 = växer
+    std::atomic<int> perfLoop { 0 };       // 0 = av, annars loopens längd i slag (1, 2, 4)
+    std::atomic<int> perfHold { 0 };       // 1 DYK, 2 BROMS, 4 SYNT, 8 SAMPEL
+    enum PerfHold { HoldDyk = 1, HoldBroms = 2, HoldSynt = 4, HoldSampel = 8 };
    #endif
 
 private:
@@ -350,6 +357,19 @@ private:
     std::array<betong::xl::SynthVoice, 32> xlVoices;
     juce::uint32 xlSeed = 0x51A7u;
     void startSynthVoice (int pad, int lane, float gain, int offset, float semi, float decayMul, float dark);
+    // PERFORMANCE i ljudtråden
+    double loopStart = 0.0, loopAnchor = 0.0; int loopLenActive = 0;
+    double rollFreePpq = 0.0;
+    std::array<int, betong::kLanes> rollTicks {};
+    float perfDive = 0.0f;
+    juce::AudioBuffer<float> brakeRing; int brakeW = 0; bool braking = false; double brakePos = 0.0, brakeRate = 1.0; float brakeMix = 0.0f;
+    double loopMap (double real) const
+    {
+        if (loopLenActive <= 0) return real;
+        const double len = (double) loopLenActive;
+        double r = std::fmod (real - loopAnchor, len); if (r < 0.0) r += len;
+        return loopStart + r;
+    }
     void renderSynthVoices (int numSamples);
    #endif
 
