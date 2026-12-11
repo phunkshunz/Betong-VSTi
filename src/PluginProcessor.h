@@ -9,6 +9,7 @@
 #include "Identity.h"
 #include "Slapp.h"
 #include "Nav.h"
+#include "Xl.h"
 
 // BETONG: techno-sampler med 16 pads, 8-spårs polyrytmisk sequencer,
 // techno-filter, dub-delay, rumble och slump.
@@ -154,6 +155,12 @@ public:
     std::atomic<bool> internalPlay { false };
     std::atomic<bool> hostPlaying { false };
     std::atomic<double> currentBpm { 130.0 };
+
+   #if BETONG_XL
+    // BETONG XL: syntrösten på varje pad. Tärningen slumpar motor, blend och rattar för en pad.
+    void randomHybrid (int pad);
+    void randomHybridAll();
+   #endif
 
 private:
     void timerCallback() override;
@@ -323,6 +330,16 @@ private:
     std::array<PadParams, betong::kPads> pp {};
 
     std::deque<juce::String> undoStack;
+
+   #if BETONG_XL
+    struct XlParams { std::atomic<float>* eng; std::atomic<float>* blend; std::atomic<float>* ton;
+                      std::atomic<float>* kar; std::atomic<float>* len; };
+    std::array<XlParams, betong::kPads> xp {};
+    std::array<betong::xl::SynthVoice, 32> xlVoices;
+    juce::uint32 xlSeed = 0x51A7u;
+    void startSynthVoice (int pad, int lane, float gain, int offset, float semi, float decayMul, float dark);
+    void renderSynthVoices (int numSamples);
+   #endif
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BetongProcessor)
 };

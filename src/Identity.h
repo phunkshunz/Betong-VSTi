@@ -26,6 +26,10 @@
  #define BETONG_DEFAULT_PATTERN "Grund 130"          // mönstret maskinen öppnar med
 #endif
 
+#ifndef BETONG_XL
+ #define BETONG_XL 0                                 // 1 = BETONG XL: syntmotorer, sampellägen och performance
+#endif
+
 #include <string_view>
 
 namespace betong
@@ -33,4 +37,7 @@ namespace betong
 // SMIDET är en egen maskin: ring-vyn i centrum, smedjeljud, HAMMARE och GLÖD och röd glöd i färgerna.
 // Allt annat (motor, sequencer, effekter) delas med BETONG.
 constexpr bool kIsSmidet = std::string_view (BETONG_PRODUCT_NAME) == std::string_view ("SMIDET");
+// BETONG XL: samma maskin som BETONG plus syntröster bredvid samplen (BLEND), sampellägen och performance.
+// Gratis-BETONG byggs utan XL-delarna, så den är orörd.
+constexpr bool kIsXl = BETONG_XL != 0;
 }

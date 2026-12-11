@@ -32,7 +32,8 @@ FetchContent_MakeAvailable(JUCE)
 # per tillverkare, annars kan DAW:en blanda ihop maskinerna.
 # tools/check_machines.py kontrollerar allt detta, och körs av bygget.
 set(BETONG_MACHINES
-    "Betong|BETONG|Btng|com.phunkshunz.betong|techno-sampler|TECHNO SAMPLER|Grund 130")
+    "Betong|BETONG|Btng|com.phunkshunz.betong|techno-sampler|TECHNO SAMPLER|Grund 130"
+    "BetongXL|BETONG XL|Btxl|com.phunkshunz.betongxl|hybrid sampler|HYBRID SAMPLER|Grund 130")
 
 if(APPLE)
     set(BETONG_PLUGIN_FORMATS VST3 AU Standalone)
@@ -85,6 +86,11 @@ function(betong_add_machine target product code bundle about tagline pattern)
             BETONG_TAGLINE="${tagline}"
             BETONG_DEFAULT_PATTERN="${pattern}")
 
+    # BETONG XL: syntmotorer, sampellägen och performance. Gratis-BETONG byggs utan.
+    if(target STREQUAL "BetongXL")
+        target_compile_definitions(${target} PRIVATE BETONG_XL=1)
+    endif()
+
     target_link_libraries(${target}
         PRIVATE
             BetongData
@@ -117,6 +123,9 @@ if(MSVC)
     if(TARGET Smidet)
         target_compile_options(Smidet PRIVATE /utf-8 /bigobj)
     endif()
+    if(TARGET BetongXL)
+        target_compile_options(BetongXL PRIVATE /utf-8 /bigobj)
+    endif()
 endif()
 
 # Panelbild: cmake -B build -DBETONG_SNAPSHOT=ON
@@ -142,4 +151,12 @@ if(BETONG_SNAPSHOT)
         JucePlugin_Name="BETONG" BETONG_PRODUCT_NAME="BETONG" BETONG_ABOUT_LINE="techno-sampler" BETONG_TAGLINE="TECHNO SAMPLER" BETONG_DEFAULT_PATTERN="Grund 130"
         JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XRENDER=0 JUCE_USE_XSHM=0 JUCE_ALSA=0 JUCE_JACK=0)
     target_link_libraries(BetongStartTest PRIVATE BetongData juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
+
+    # BETONG XL: samma start-test och panelbild, med XL-delarna påslagna
+    juce_add_console_app(BetongXlTest PRODUCT_NAME "BetongXlTest")
+    target_sources(BetongXlTest PRIVATE tests/xl_test.cpp src/PluginProcessor.cpp src/PluginEditor.cpp src/Library.cpp)
+    target_compile_definitions(BetongXlTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=0 BETONG_XL=1
+        JucePlugin_Name="BETONG XL" BETONG_PRODUCT_NAME="BETONG XL" BETONG_ABOUT_LINE="hybrid sampler" BETONG_TAGLINE="HYBRID SAMPLER" BETONG_DEFAULT_PATTERN="Grund 130"
+        JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XRENDER=0 JUCE_USE_XSHM=0 JUCE_ALSA=0 JUCE_JACK=0)
+    target_link_libraries(BetongXlTest PRIVATE BetongData juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
 endif()

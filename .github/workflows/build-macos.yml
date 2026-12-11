@@ -48,7 +48,7 @@ jobs:
     env:
       # CMake-målen, samma lista som BETONG_MACHINES i CMakeLists.txt.
       # tools/check_machines.py kontrollerar att de stämmer.
-      MASKINER: "Betong"
+      MASKINER: "Betong BetongXL"
     steps:
       - uses: actions/checkout@v4
 
@@ -116,7 +116,7 @@ jobs:
     needs: [manual, kontroll]
     runs-on: windows-2022
     env:
-      MASKINER: "Betong"
+      MASKINER: "Betong BetongXL"
     steps:
       - uses: actions/checkout@v4
 
@@ -166,7 +166,7 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Bygg
-        run: cmake --build build --config Release --target Betong_VST3 Betong_LV2 -j 4
+        run: cmake --build build --config Release --target Betong_VST3 Betong_LV2 BetongXL_VST3 BetongXL_LV2 -j 4
 
       - name: Hämta manualen
         uses: actions/download-artifact@v4
@@ -177,7 +177,7 @@ jobs:
       - name: Paketera
         run: |
           mkdir -p dist/BETONG
-          for t in Betong; do
+          for t in Betong BetongXL; do
             cp -R build/${t}_artefacts/Release/VST3/*.vst3 dist/BETONG/
             cp -R build/${t}_artefacts/Release/LV2/*.lv2 dist/BETONG/
           done

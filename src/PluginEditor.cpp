@@ -1998,8 +1998,8 @@ BetongContent::BetongContent (BetongProcessor& p)
 
     // nedre delens flikar
     {
-        const char* names[4] = { "FRIKTION", "EFFEKTER", "SPELA", "LEVANDE" };
-        for (int i = 0; i < 4; ++i)
+        const char* names[6] = { "FRIKTION", "EFFEKTER", "SPELA", "LEVANDE", "HYBRID", "PERFORMANCE" };
+        for (int i = 0; i < kLowTabs; ++i)
         {
             auto& b = lowTab[i];
             b.setButtonText (utf8 (names[i]));
@@ -2041,6 +2041,27 @@ BetongContent::BetongContent (BetongProcessor& p)
         navButton.setTooltip (utf8 ("NAV: BETONG skickar sitt gung och sin kick till GRUND, GLAPP och KOLV, så att maskinerna svänger ihop. De lyssnar när de får sin NAV-mottagare."));
         navAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, "nav", navButton);
         for (auto* c : std::initializer_list<juce::Component*> { &kLiv, &kUtbrott, &fangaButton, &fangaLen, &navButton }) addAndMakeVisible (*c);
+       #if BETONG_XL
+        lowTab[4].setTooltip (utf8 ("HYBRID: en syntröst på varje pad. BLEND glider från sampel till synt."));
+        lowTab[4].setColour (juce::TextButton::buttonOnColourId, sodium);
+        for (int e = 0; e < betong::xl::kNumEngines; ++e) engBox.addItem (utf8 (betong::xl::engineName (e)), e + 1);
+        engBox.setTooltip (utf8 ("SYNTMOTOR: vilken syntröst padden har. Tjugo motorer: 808- och 909-kickar, hats, clap, knack, FM-klocka, chip och mer."));
+        kBlend.setAccent (sodium);
+        kBlend.slider.setTooltip (utf8 ("BLEND: 0 = bara sampel (som BETONG), 100 % = bara synt. Mitt emellan spelar båda lika starkt."));
+        kTon.slider.setTooltip (utf8 ("TON: syntens tonhöjd, ±12 halvtoner. Padens PITCH flyttar både sampel och synt."));
+        kKar.slider.setTooltip (utf8 ("KARAKTÄR: olika per motor. Kick: drive och tonfall. Hats: brus. Clap: spridning. Knack: trä till metall. FM-klocka: ratio. Chip: färre bitar."));
+        kLen.slider.setTooltip (utf8 ("LÄNGD: hur länge synten klingar. Mitten = motorns egen längd."));
+        hybridDice.setTooltip (utf8 ("Slumpa syntrösten på vald pad: motor efter padens roll, blend, ton och karaktär."));
+        hybridDiceAll.setTooltip (utf8 ("Slumpa syntrösterna på alla 16 pads. Ångra finns uppe till höger."));
+        hybridDice.onClick = [this] { proc.randomHybrid (proc.selectedPad); proc.triggerPad (proc.selectedPad); };
+        hybridDiceAll.onClick = [this] { proc.randomHybridAll(); selectionChanged(); };
+        synthOnly.setTooltip (utf8 ("Blend 100 %: padden spelar bara synten"));
+        sampleOnly.setTooltip (utf8 ("Blend 0: padden spelar bara samplet, som i BETONG"));
+        synthOnly.onClick = [this] { proc.setParam (BetongProcessor::padId (proc.selectedPad, "blend"), 1.0f); proc.triggerPad (proc.selectedPad); };
+        sampleOnly.onClick = [this] { proc.setParam (BetongProcessor::padId (proc.selectedPad, "blend"), 0.0f); proc.triggerPad (proc.selectedPad); };
+        for (auto* c : std::initializer_list<juce::Component*> { &kBlend, &kTon, &kKar, &kLen, &engBox, &hybridDice, &hybridDiceAll, &synthOnly, &sampleOnly })
+            addChildComponent (*c);
+       #endif
         if (! kIsSmidet) setLowPage (0);
     }
 
@@ -2120,7 +2141,11 @@ void BetongContent::showMorphMenu()
 void BetongContent::setLowPage (int page)
 {
     lowPage = page;
-    for (int i = 0; i < 4; ++i) lowTab[i].setToggleState (i == page, juce::dontSendNotification);
+    for (int i = 0; i < kLowTabs; ++i) lowTab[i].setToggleState (i == page, juce::dontSendNotification);
+   #if BETONG_XL
+    for (auto* c : std::initializer_list<juce::Component*> { &kBlend, &kTon, &kKar, &kLen, &engBox, &hybridDice, &hybridDiceAll, &synthOnly, &sampleOnly })
+        c->setVisible (page == 4);
+   #endif
     for (auto* c : std::initializer_list<juce::Component*> { &kLiv, &kUtbrott, &fangaButton, &fangaLen, &navButton }) c->setVisible (page == 3);
     std::initializer_list<juce::Component*> fric { &pocketDice, &polyButton, &gridButton, &kPocket, &kTroghet, &kHuman, &kInterlock, &kMRatchet, &kVDecay, &kGlue };
     std::initializer_list<juce::Component*> fx { &delayTime, &freezeButton, &kDFb, &kDTone, &kDWob, &kDRet, &kRSize, &kRDrive, &kRCut, &kRDuck, &kRRet,
@@ -2199,6 +2224,18 @@ void BetongContent::selectionChanged()
         revAtt.reset();
         revAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, BetongProcessor::padId (p, "rev"), revButton);
     }
+   #if BETONG_XL
+    if (p != shownXlPad)
+    {
+        shownXlPad = p;
+        kBlend.attach (s, BetongProcessor::padId (p, "blend"), "BLEND");
+        kTon.attach (s, BetongProcessor::padId (p, "ton"), "TON");
+        kKar.attach (s, BetongProcessor::padId (p, "kar"), utf8 ("KARAKTÄR"));
+        kLen.attach (s, BetongProcessor::padId (p, "len"), utf8 ("LÄNGD"));
+        engAtt.reset();
+        engAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, BetongProcessor::padId (p, "eng"), engBox);
+    }
+   #endif
     for (auto& r : rows) r->refresh();
     if (kIsSmidet)
     {
@@ -2237,6 +2274,9 @@ void BetongContent::timerCallback()
         repaint (lowArea);
     }
     if (proc.stateVersion.load() != seenVersion) selectionChanged();
+   #if BETONG_XL
+    if (lowPage == 4) repaint (hybridInfo);
+   #endif
     pads.tick();
     for (auto& r : rows) r->grid.repaint();
     if (ringView != nullptr && ringView->isVisible()) ringView->repaint();
@@ -2273,7 +2313,20 @@ void BetongContent::paint (juce::Graphics& g)
     auto logo = h.removeFromLeft (140);
     g.setColour (sodium);
     g.setFont (juce::FontOptions (31.0f, juce::Font::bold).withHorizontalScale (0.78f));
-    g.drawText (BETONG_PRODUCT_NAME, logo.removeFromTop (30), juce::Justification::centredLeft);
+    if (betong::kIsXl)
+    {
+        auto row = logo.removeFromTop (30);
+        auto font = juce::FontOptions (31.0f, juce::Font::bold).withHorizontalScale (0.78f);
+        const int w = juce::roundToInt (juce::GlyphArrangement::getStringWidth (juce::Font (font), "BETONG")) + 4;
+        g.drawText ("BETONG", row.removeFromLeft (w), juce::Justification::centredLeft);
+        auto badge = row.removeFromLeft (30).withSizeKeepingCentre (28, 18);
+        g.fillRoundedRectangle (badge.toFloat(), 3.0f);
+        g.setColour (ground);
+        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.drawText ("XL", badge, juce::Justification::centred);
+    }
+    else
+        g.drawText (BETONG_PRODUCT_NAME, logo.removeFromTop (30), juce::Justification::centredLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (9.5f));
     g.drawText (utf8 (BETONG_TAGLINE " · MASKINHALLEN"), logo, juce::Justification::topLeft);
@@ -2353,6 +2406,38 @@ void BetongContent::paint (juce::Graphics& g)
         g.setColour (muted); g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
         g.drawText (utf8 ("INTERNT TEMPO OCH MIDI"), fxArea[3].withHeight (14), juce::Justification::centredLeft);
     }
+   #if BETONG_XL
+    if (lowPage == 4)
+    {
+        const int pad = proc.selectedPad;
+        g.setColour (muted); g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText (utf8 ("SYNTRÖST · PAD ") + juce::String (pad + 1), hybridArea.withHeight (14), juce::Justification::centredLeft);
+        // blend-mätaren: sampel till vänster, synt till höger
+        auto info = hybridInfo;
+        const float bl = proc.getParam (BetongProcessor::padId (pad, "blend"));
+        const bool tom = proc.getPad (pad).sample == nullptr;
+        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        auto lab = info.removeFromTop (14);
+        g.setColour (muted);
+        g.drawText (utf8 ("SAMPEL"), lab, juce::Justification::centredLeft);
+        g.drawText (utf8 ("SYNT"), lab, juce::Justification::centredRight);
+        auto bar = info.removeFromTop (14).reduced (0, 3);
+        g.setColour (line); g.fillRoundedRectangle (bar.toFloat(), 3.0f);
+        const float sw = std::cos (bl * juce::MathConstants<float>::halfPi), yw = std::sin (bl * juce::MathConstants<float>::halfPi);
+        const int mid = bar.getCentreX();
+        g.setColour (cold.withAlpha (0.85f));
+        g.fillRect (bar.withRight (mid).withLeft (mid - juce::roundToInt ((float) (bar.getWidth() / 2) * (tom ? 0.0f : sw))));
+        g.setColour (sodium);
+        g.fillRect (bar.withLeft (mid).withWidth (juce::roundToInt ((float) (bar.getWidth() / 2) * (tom ? 1.0f : yw))));
+        info.removeFromTop (6);
+        g.setColour (text); g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        const juce::String msg = tom ? utf8 ("Padden är tom: bara synten spelar.")
+                               : bl < 0.01f ? utf8 ("Bara sampel. Vrid BLEND för att lägga synten under.")
+                               : bl > 0.99f ? utf8 ("Bara synt. Samplet vilar.")
+                               : utf8 ("Sampel och synt tillsammans.");
+        g.drawFittedText (msg, info, juce::Justification::topLeft, 2, 1.0f);
+    }
+   #endif
 }
 
 void BetongContent::resized()
@@ -2471,8 +2556,29 @@ void BetongContent::resized()
     {
         auto a = lowArea.reduced (10, 6);
         auto tabs = a.removeFromTop (22);
-        for (int i = 0; i < 4; ++i) { lowTab[i].setBounds (tabs.removeFromLeft (92)); tabs.removeFromLeft (4); }
+        for (int i = 0; i < kLowTabs; ++i) { lowTab[i].setBounds (tabs.removeFromLeft (92)); tabs.removeFromLeft (4); }
         a.removeFromTop (4);
+       #if BETONG_XL
+        // HYBRID: motor + tärningar till vänster, fyra rattar, blend-mätaren till höger
+        {
+            hybridArea = a;
+            auto h = a.withTrimmedTop (16);
+            auto left = h.removeFromLeft (170);
+            engBox.setBounds (left.removeFromTop (24));
+            left.removeFromTop (6);
+            auto dr = left.removeFromTop (26);
+            hybridDice.setBounds (dr.removeFromLeft (82)); dr.removeFromLeft (6);
+            hybridDiceAll.setBounds (dr);
+            h.removeFromLeft (14);
+            for (auto* k : { &kBlend, &kTon, &kKar, &kLen }) k->setBounds (h.removeFromLeft (70));
+            h.removeFromLeft (14);
+            auto btn = h.removeFromLeft (104);
+            synthOnly.setBounds (btn.removeFromTop (26)); btn.removeFromTop (6);
+            sampleOnly.setBounds (btn.removeFromTop (26));
+            h.removeFromLeft (20);
+            hybridInfo = h.withTrimmedRight (8);
+        }
+       #endif
 
         // FRIKTION
         {

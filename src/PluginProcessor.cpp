@@ -184,6 +184,22 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         c ("mDropp", "Motor dropp", dr, 0);
         c ("mBreak", "Motor break", br, 0);
     }
+   #if BETONG_XL
+    // BETONG XL: syntrösten per pad (sist, så att allt annat har samma plats som i BETONG)
+    {
+        StringArray engines;
+        for (int e = 0; e < betong::xl::kNumEngines; ++e) engines.add (String::fromUTF8 (betong::xl::engineName (e)));
+        for (int p = 0; p < kPads; ++p)
+        {
+            const String n = "Pad " + String (p + 1) + " ";
+            c (BetongProcessor::padId (p, "eng"), n + "syntmotor", engines, betong::xl::kDefaultEngine[p]);
+            f (BetongProcessor::padId (p, "blend"), n + "blend", { 0.0f, 1.0f }, 0.0f);
+            f (BetongProcessor::padId (p, "ton"), n + "ton", { -12.0f, 12.0f, 0.01f }, betong::xl::kDefaultTon[p], Unit::Semi);
+            f (BetongProcessor::padId (p, "kar"), n + String::fromUTF8 ("karaktär"), { 0.0f, 1.0f }, 0.5f);
+            f (BetongProcessor::padId (p, "len"), n + String::fromUTF8 ("längd"), { 0.0f, 1.0f }, 0.5f);
+        }
+    }
+   #endif
     return layout;
 }
 
@@ -227,6 +243,11 @@ BetongProcessor::BetongProcessor()
     for (int p = 0; p < kPads; ++p)
         pp[(size_t) p] = { raw (padId (p, "pitch")), raw (padId (p, "decay")), raw (padId (p, "rev")),
                            raw (padId (p, "vol")), raw (padId (p, "pan")) };
+   #if BETONG_XL
+    for (int p = 0; p < kPads; ++p)
+        xp[(size_t) p] = { raw (padId (p, "eng")), raw (padId (p, "blend")), raw (padId (p, "ton")),
+                           raw (padId (p, "kar")), raw (padId (p, "len")) };
+   #endif
 
     // Startläge: rena grundkitet, grundmönstret och fuktigt betonggolv
     auto findIndex = [] (auto& table, int count, const char* name)
@@ -298,6 +319,9 @@ void BetongProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto& s : masterSvf) s.reset();
     sideLp.setCutoff (120.0f, sr);
     for (auto& v : voices) v.s = nullptr;
+   #if BETONG_XL
+    for (auto& v : xlVoices) v.active = false;
+   #endif
     pumpBuf.assign ((size_t) maxBlock, 1.0f);
     glueBuf.assign ((size_t) maxBlock, 1.0f);
     throwEnv.fill (0.0f);
@@ -577,10 +601,20 @@ void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, boo
     if (midiEmit) emitMidi (pad, lane, gain, offset, semi);
     auto& slot = padSlots[(size_t) pad];
     const Sample* s = slot.sample.load();
+   #if BETONG_XL
+    // XL: BLEND fördelar slaget mellan sampel och synt (equal power). En tom pad spelar bara synten.
+    const int start = s != nullptr ? slot.start.load() : 0;
+    const int end = s != nullptr ? juce::jmin (slot.end.load(), s->data.getNumSamples()) : 0;
+    const bool hasSample = s != nullptr && end - start >= 4;
+    const float blend = juce::jlimit (0.0f, 1.0f, xp[(size_t) pad].blend->load());
+    const bool doSample = hasSample && blend < 0.999f;
+    const bool doSynth = blend > 0.001f || ! hasSample;
+   #else
     if (s == nullptr) return;
     const int start = slot.start.load();
     const int end = juce::jmin (slot.end.load(), s->data.getNumSamples());
     if (end - start < 4) return;
+   #endif
 
     for (auto& v : voices)
     {
@@ -593,6 +627,29 @@ void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, boo
             v.fadeStep = 1.0f / (float) (0.004 * sr);
         }
     }
+   #if BETONG_XL
+    for (auto& v : xlVoices)
+    {
+        if (! v.active || v.releasing) continue;
+        const bool hatChoke = pad == 2 && v.pad == 3;
+        if ((chokeLane && v.lane == lane && lane < kLanes) || hatChoke || v.pad == pad)
+        {
+            v.releasing = true;
+            v.fadeStep = 1.0f / (float) (0.004 * sr);
+        }
+    }
+    if (doSynth)
+    {
+        const float sg = hasSample ? std::sin (blend * juce::MathConstants<float>::halfPi) : 1.0f;
+        startSynthVoice (pad, lane, gain * sg, offset, semi, decayMul, (flags & 2) ? juce::jmax (dark, 0.0f) : dark);
+    }
+    if (! doSample)
+    {
+        padHits[(size_t) pad].fetch_add (1);
+        return;
+    }
+    gain *= std::cos (blend * juce::MathConstants<float>::halfPi);
+   #endif
 
     Voice* target = nullptr;
     for (auto& v : voices) if (v.s == nullptr) { target = &v; break; }
@@ -692,7 +749,79 @@ void BetongProcessor::renderVoices (int numSamples)
         }
         v.delay = 0;
     }
+   #if BETONG_XL
+    renderSynthVoices (numSamples);
+   #endif
 }
+
+#if BETONG_XL
+void BetongProcessor::startSynthVoice (int pad, int lane, float gain, int offset, float semi, float decayMul, float dark)
+{
+    xl::SynthVoice* target = nullptr;
+    for (auto& v : xlVoices) if (! v.active) { target = &v; break; }
+    if (target == nullptr)   // alla upptagna: ta den svagaste
+    {
+        target = &xlVoices[0];
+        for (auto& v : xlVoices) if (v.amp * v.gain * v.fade < target->amp * target->gain * target->fade) target = &v;
+    }
+    const auto& prm = pp[(size_t) pad];
+    const auto& x = xp[(size_t) pad];
+    // FRIKTION: kortare och mörkare spökslag gäller synten också (kortare längd, lite mörkare via KARAKTÄR)
+    float len = x.len->load();
+    if (decayMul < 0.999f) len = juce::jmax (0.0f, len + std::log2 (juce::jmax (0.05f, decayMul)) * 0.25f);
+    // padens DECAY (sampelns decay-ratt) kortar synten på samma sätt
+    const float padDecay = prm.decay->load();
+    if (padDecay < 0.999f) len = juce::jmax (0.0f, len - (1.0f - padDecay) * 0.5f);
+    const float kar = juce::jlimit (0.0f, 1.0f, x.kar->load() - dark * 0.3f);
+    xlSeed = xlSeed * 1664525u + 1013904223u;
+    target->start ((int) x.eng->load(), (float) sr, prm.pitch->load() + semi, x.ton->load(), kar, len, xlSeed);
+    target->pad = pad; target->lane = lane; target->delay = offset;
+    target->gain = gain * juce::Decibels::decibelsToGain (prm.vol->load(), -30.0f);
+    const float pan = prm.pan->load();
+    target->gl = std::cos ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.4142f;
+    target->gr = std::sin ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.4142f;
+}
+
+void BetongProcessor::renderSynthVoices (int numSamples)
+{
+    for (auto& v : xlVoices)
+    {
+        if (! v.active) continue;
+        if (v.delay >= numSamples) { v.delay -= numSamples; continue; }
+        auto& out = laneBufs[(size_t) v.lane];
+        float* oL = out.getWritePointer (0);
+        float* oR = out.getWritePointer (1);
+        for (int i = v.delay; i < numSamples; ++i)
+        {
+            const float y = v.tick() * v.gain * v.fade;
+            oL[i] += y * v.gl;
+            oR[i] += y * v.gr;
+            if (v.releasing) { v.fade -= v.fadeStep; if (v.fade <= 0.0f) { v.active = false; break; } }
+            if (! v.active) break;
+        }
+        v.delay = 0;
+    }
+}
+
+void BetongProcessor::randomHybrid (int pad)
+{
+    auto& rng = juce::Random::getSystemRandom();
+    setParam (padId (pad, "eng"), (float) xl::randomEngineForPad (pad, rng.nextFloat()));
+    // oftast en blandning, ibland ren synt, ibland nästan bara sampel
+    const float r = rng.nextFloat();
+    setParam (padId (pad, "blend"), r < 0.2f ? 1.0f : (r < 0.35f ? 0.15f : 0.3f + rng.nextFloat() * 0.5f));
+    setParam (padId (pad, "ton"), (float) (rng.nextInt (13) - 6));
+    setParam (padId (pad, "kar"), rng.nextFloat());
+    setParam (padId (pad, "len"), 0.25f + rng.nextFloat() * 0.5f);
+}
+
+void BetongProcessor::randomHybridAll()
+{
+    pushUndo();
+    for (int p = 0; p < kPads; ++p) randomHybrid (p);
+    stateVersion.fetch_add (1);
+}
+#endif
 
 //==============================================================================
 float BetongProcessor::hash01 (juce::int64 n, int lane, juce::uint32 salt) const
@@ -2225,6 +2354,11 @@ void BetongProcessor::randomKit()
         setParam (padId (p, "pitch"), pitch);
         setParam (padId (p, "rev"), (p >= 2 && rng.nextFloat() < crazy * 0.12f) ? 1.0f : 0.0f);
         setParam (padId (p, "decay"), (p >= 2 && rng.nextFloat() < crazy * 0.3f) ? 0.3f + rng.nextFloat() * 0.5f : 1.0f);
+       #if BETONG_XL
+        // XL: ungefär varannan pad får en syntröst under eller i stället för samplet
+        if (rng.nextFloat() < 0.35f + crazy * 0.3f) randomHybrid (p);
+        else setParam (padId (p, "blend"), 0.0f);
+       #endif
     }
     currentKit = juce::String::fromUTF8 ("Slump-kit");
     ++stateVersion;
