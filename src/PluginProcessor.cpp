@@ -209,6 +209,9 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     // TID + KRYP (samma motor som KUGGE)
     for (int i = 0; i < 16; ++i) f ("tidsteg" + String (i), "TID " + String (i + 1), { 0.0f, 1.0f }, 0.5f);
     b ("tidpa", String::fromUTF8 ("TID PÅ"), false);
+    // EGNA UTGÅNGAR: spåren går till sina egna bussar bara när den här är på. Många DAW:ar slår på alla
+    // bussar själva när pluginet laddas, och då försvann ljudet ur huvudutgången.
+    b ("egnaut", String::fromUTF8 ("EGNA UTGÅNGAR"), false);
     f ("kryp", "KRYP", { 0.0f, 1.0f }, 0.0f);
    #endif
     return layout;
@@ -267,7 +270,7 @@ BetongProcessor::BetongProcessor()
                            raw (padId (p, "kar")), raw (padId (p, "len")),
                            raw (padId (p, "smode")), raw (padId (p, "sdjup")), raw (padId (p, "sstorl")) };
     for (int i = 0; i < 16; ++i) pTidSteg[(size_t) i] = raw ("tidsteg" + juce::String (i));
-    pTidPa = raw ("tidpa"); pKryp = raw ("kryp");
+    pTidPa = raw ("tidpa"); pKryp = raw ("kryp"); pEgnaUt = raw ("egnaut");
    #endif
 
     // Startläge: rena grundkitet, grundmönstret och fuktigt betonggolv
@@ -1817,7 +1820,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             // i stället för till huvudutgången. Sändningarna till delay och rumble går som vanligt.
             float* busL = nullptr; float* busR = nullptr;
             if (auto* bus = getBus (false, li + 1))
-                if (bus->isEnabled() && bus->getNumberOfChannels() >= 2)
+                if (pEgnaUt->load() > 0.5f && bus->isEnabled() && bus->getNumberOfChannels() >= 2)
                 {
                     auto bb = getBusBuffer (buffer, false, li + 1);
                     busL = bb.getWritePointer (0, done); busR = bb.getWritePointer (1, done);

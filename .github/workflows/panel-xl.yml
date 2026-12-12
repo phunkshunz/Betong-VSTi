@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [betong-xl]
-    paths: ["src/PluginEditor.*", "src/TidRemsa.h", "src/Tid.h", "src/Gui.h", "tests/xl_test.cpp", "tests/tid_test.cpp", ".github/workflows/panel-xl.yml"]
+    paths: ["src/PluginProcessor.*", "src/PluginEditor.*", "src/TidRemsa.h", "src/Tid.h", "src/Gui.h", "tests/xl_test.cpp", "tests/tid_test.cpp", ".github/workflows/panel-xl.yml"]
 
 permissions:
   contents: write
@@ -31,6 +31,9 @@ jobs:
           BIN=$(find build -type f -name BetongXlTest -perm -u+x | head -1)
           xvfb-run -a "$BIN" panel betong-xl-tid.png 6
           xvfb-run -a "$BIN" panel betong-xl-friktion.png 0
+          xvfb-run -a "$BIN" panel betong-xl-spela.png 2
+          xvfb-run -a "$BIN" multiav
+          xvfb-run -a "$BIN" multi
       - name: Lägg bilderna på grenen panelbild-xl
         run: |
           mkdir out && cp betong-xl-*.png out/

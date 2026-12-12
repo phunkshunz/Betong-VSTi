@@ -395,6 +395,8 @@ private:
     Knob kKryp;
     juce::Rectangle<int> tidArea;
     std::vector<juce::Component*> tidComponents();
+    juce::TextButton egnaUtBtn { juce::String::fromUTF8 ("EGNA UTGÅNGAR") };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> egnaUtAtt;
     std::vector<juce::Component*> perfComponents();
     int shownXlPad = -1;
    #endif

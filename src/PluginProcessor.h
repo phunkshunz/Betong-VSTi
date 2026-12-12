@@ -181,7 +181,7 @@ public:
 
 private:
    #if BETONG_XL
-    std::array<std::atomic<float>*, 16> pTidSteg {}; std::atomic<float> *pTidPa = nullptr, *pKryp = nullptr;
+    std::array<std::atomic<float>*, 16> pTidSteg {}; std::atomic<float> *pTidPa = nullptr, *pKryp = nullptr, *pEgnaUt = nullptr;
    #endif
     void timerCallback() override;
     void pushUndo();

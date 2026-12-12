@@ -7,7 +7,8 @@ namespace sprak
 {
 inline constexpr Par kOrdlista[] =
 {
-    { "TID", "TIME" }, { "KRYP", "CREEP" }, { "HEM", "HOME" }, { "RAKT", "STRAIGHT" }, { "TID PÅ", "TIME ON" },
+    { "TID", "TIME" }, { "KRYP", "CREEP" }, { "HEM", "HOME" }, { "RAKT", "STRAIGHT" }, { "TID PÅ", "TIME ON" }, { "EGNA UTGÅNGAR", "SEPARATE OUTS" },
+    { "EGNA UTGÅNGAR: på = varje spår går till sin egen stereobuss (Spår 1–8) i DAW:n i stället för huvudutgången. Av = allt i huvudutgången.", "SEPARATE OUTS: on = each track goes to its own stereo bus (Track 1–8) in the DAW instead of the main output. Off = everything in the main output." },
     { "TID PER 16-DEL · TAKTEN HÅLLER", "TIME PER 16TH · THE BAR HOLDS" },
     { "TID: egen längd på varje 16-del och KRYP. Samma motor som KUGGE.", "TIME: its own length for every 16th, and CREEP. Same engine as KUGGE." },
     { "TID: dra staplarna upp för en längre 16-del, ner för en kortare. Takten håller ändå sin längd, bara gunget inuti ändras. Dubbelklick = rak.", "TIME: drag the bars up for a longer 16th, down for a shorter one. The bar keeps its length, only the groove inside changes. Double-click = straight." },

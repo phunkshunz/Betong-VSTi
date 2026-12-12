@@ -56,8 +56,9 @@ int main (int argc, char** argv)
         for (int i = 2; i < argc; ++i) std::printf ("%s -> %s\n", argv[i], licens::giltig (argv[i]) ? "GILTIG" : "nej");
         return 0;
     }
-    if (mode == "multi")
+    if (mode == "multi" || mode == "multiav")
     {
+        const bool egna = mode == "multi";   // multiav: DAW:n slår på alla bussar men EGNA UTGÅNGAR är av -> allt i huvudutgången
         // EGNA UTGÅNGAR: alla 8 spårbussar på; spåren ska hamna där och inte i huvudutgången
         PH ph2; BetongProcessor q; q.setPlayHead (&ph2);
         auto layout = q.getBusesLayout();
@@ -66,6 +67,7 @@ int main (int argc, char** argv)
         const int ch = q.getTotalNumOutputChannels();
         q.setRateAndBufferSizeDetails (48000, 512); q.prepareToPlay (48000, 512);
         q.setParam ("mOn", 0.0f);
+        q.setParam ("egnaut", egna ? 1.0f : 0.0f);   // EGNA UTGÅNGAR i pluginet
         AudioBuffer<float> bb (ch, 512); MidiBuffer m;
         std::vector<double> e ((size_t) ch, 0.0);
         for (int k = 0; k < 400; ++k)
@@ -75,6 +77,12 @@ int main (int argc, char** argv)
         }
         std::printf ("layout ok=%d  kanaler=%d  bussar=%d\n", (int) ok, ch, q.getBusCount (false));
         for (int c = 0; c < ch; c += 2) std::printf ("  buss %d: energi %.2f\n", c / 2, e[(size_t) c]);
+        if (! egna)
+        {
+            double ovriga = 0; for (int c = 2; c < ch; ++c) ovriga += e[(size_t) c];
+            std::printf ("EGNA UTGÅNGAR av: huvudutgång %.2f, spårbussar %.2f -> %s\n", e[0], ovriga, (e[0] > 1.0 && ovriga < 1e-6) ? "OK" : "FEL");
+            return (e[0] > 1.0 && ovriga < 1e-6) ? 0 : 1;
+        }
         return 0;
     }
     if (mode == "pad")

@@ -2154,6 +2154,12 @@ BetongContent::BetongContent (BetongProcessor& p)
         krypHem.setTooltip (utf8 ("HEM: allt som krupit går tillbaka och börjar krypa om från den här takten."));
         krypHem.onClick = [this] { proc.krypHem(); };
         for (auto* c : tidComponents()) addChildComponent (*c);
+
+        egnaUtBtn.setClickingTogglesState (true);
+        egnaUtBtn.setColour (juce::TextButton::buttonOnColourId, sodiumDk);
+        egnaUtBtn.setTooltip (utf8 ("EGNA UTGÅNGAR: på = varje spår går till sin egen stereobuss (Spår 1–8) i DAW:n i stället för huvudutgången. Av = allt i huvudutgången."));
+        egnaUtAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "egnaut", egnaUtBtn);
+        addChildComponent (egnaUtBtn);
        #endif
         if (! kIsSmidet) setLowPage (0);
     }
@@ -2266,6 +2272,9 @@ void BetongContent::setLowPage (int page)
     if (weave) weave->setVisible (page == 0);
     for (auto* c : fx) c->setVisible (page == 1);
     for (auto* c : play) c->setVisible (page == 2);
+   #if BETONG_XL
+    egnaUtBtn.setVisible (page == 2);
+   #endif
     repaint (lowArea);
 }
 
@@ -2863,6 +2872,10 @@ void BetongContent::resized()
             playButton.setBounds (pf.removeFromLeft (90).withSizeKeepingCentre (90, 40));
             pf.removeFromLeft (12);
             bpmKnob.setBounds (pf.removeFromLeft (64));
+           #if BETONG_XL
+            pf.removeFromLeft (20);
+            egnaUtBtn.setBounds (pf.removeFromLeft (140).withSizeKeepingCentre (140, 28));
+           #endif
         }
     }
 
