@@ -1998,7 +1998,7 @@ BetongContent::BetongContent (BetongProcessor& p)
 
     // nedre delens flikar
     {
-        const char* names[6] = { "FRIKTION", "EFFEKTER", "SPELA", "LEVANDE", "HYBRID", "PERFORMANCE" };
+        const char* names[7] = { "FRIKTION", "EFFEKTER", "SPELA", "LEVANDE", "HYBRID", "PERFORMANCE", "TID" };
         for (int i = 0; i < kLowTabs; ++i)
         {
             auto& b = lowTab[i];
@@ -2134,6 +2134,26 @@ BetongContent::BetongContent (BetongProcessor& p)
             };
         }
         for (auto* c : perfComponents()) addChildComponent (*c);
+
+        // TID: egen längd på varje 16-del + KRYP
+        lowTab[6].setTooltip (utf8 ("TID: egen längd på varje 16-del och KRYP. Samma motor som KUGGE."));
+        lowTab[6].setColour (juce::TextButton::buttonOnColourId, sodium);
+        tidRemsa = std::make_unique<TidRemsa> (proc);
+        tidRemsa->setTooltip (utf8 ("TID: dra staplarna upp för en längre 16-del, ner för en kortare. Takten håller ändå sin längd, bara gunget inuti ändras. Dubbelklick = rak."));
+        tidPaBtn.setClickingTogglesState (true);
+        tidPaBtn.setColour (juce::TextButton::buttonOnColourId, sodiumDk);
+        tidPaBtn.setTooltip (utf8 ("TID PÅ/AV: av = alla 16-delar lika långa."));
+        tidPaAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "tidpa", tidPaBtn);
+        tidSlump.setTooltip (utf8 ("SLUMP: de flesta 16-delar raka, några korta eller långa. Ettan i takten rörs aldrig."));
+        tidSlump.onClick = [this] { proc.slumpaTid(); tidRemsa->repaint(); };
+        tidRak.setTooltip (utf8 ("RAKT: alla 16-delar lika långa igen."));
+        tidRak.onClick = [this] { proc.rakTid(); tidRemsa->repaint(); };
+        kKryp.attach (proc.apvts, "kryp", "KRYP");
+        kKryp.setAccent (cold);
+        kKryp.slider.setTooltip (utf8 ("KRYP: TID och spårens timing kryper långsamt över takterna, som slitna potentiometrar. Aldrig kicken, inte i GRID. HEM börjar om från noll."));
+        krypHem.setTooltip (utf8 ("HEM: allt som krupit går tillbaka och börjar krypa om från den här takten."));
+        krypHem.onClick = [this] { proc.krypHem(); };
+        for (auto* c : tidComponents()) addChildComponent (*c);
        #endif
         if (! kIsSmidet) setLowPage (0);
     }
@@ -2221,6 +2241,10 @@ std::vector<juce::Component*> BetongContent::perfComponents()
     v.push_back (&rollRate); v.push_back (&rampSlider);
     return v;
 }
+std::vector<juce::Component*> BetongContent::tidComponents()
+{
+    return { tidRemsa.get(), &tidPaBtn, &tidSlump, &tidRak, &kKryp, &krypHem };
+}
 #endif
 
 void BetongContent::setLowPage (int page)
@@ -2231,6 +2255,7 @@ void BetongContent::setLowPage (int page)
     for (auto* c : std::initializer_list<juce::Component*> { &kBlend, &kTon, &kKar, &kLen, &engBox, &hybridDice, &hybridDiceAll, &synthOnly, &sampleOnly, &smodeBox, &kSDjup, &kSStorl })
         c->setVisible (page == 4);
     for (auto* c : perfComponents()) c->setVisible (page == 5);
+    for (auto* c : tidComponents()) c->setVisible (page == 6);
    #endif
     for (auto* c : std::initializer_list<juce::Component*> { &kLiv, &kUtbrott, &fangaButton, &fangaLen, &navButton }) c->setVisible (page == 3);
     std::initializer_list<juce::Component*> fric { &pocketDice, &polyButton, &gridButton, &kPocket, &kTroghet, &kHuman, &kInterlock, &kMRatchet, &kVDecay, &kGlue };
@@ -2378,6 +2403,7 @@ void BetongContent::timerCallback()
     if (proc.stateVersion.load() != seenVersion) selectionChanged();
    #if BETONG_XL
     if (lowPage == 4) repaint (hybridInfo);
+    if (lowPage == 6 && tidRemsa != nullptr && proc.seqRunning.load()) tidRemsa->repaint();
    #endif
     pads.tick();
     for (auto& r : rows) r->grid.repaint();
@@ -2548,6 +2574,13 @@ void BetongContent::paint (juce::Graphics& g)
                                : utf8 ("Sampel och synt tillsammans.");
         g.drawFittedText (msg, info, juce::Justification::topLeft, 2, 1.0f);
     }
+   #if BETONG_XL
+    if (lowPage == 6)
+    {
+        g.setColour (muted); g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText (utf8 ("TID PER 16-DEL · TAKTEN HÅLLER"), tidRemsa->getBounds().withY (tidArea.getY()).withHeight (14), juce::Justification::centredLeft);
+    }
+   #endif
     if (lowPage == 5)
     {
         g.setColour (muted); g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
@@ -2680,7 +2713,8 @@ void BetongContent::resized()
     {
         auto a = lowArea.reduced (10, 6);
         auto tabs = a.removeFromTop (22);
-        for (int i = 0; i < kLowTabs; ++i) { lowTab[i].setBounds (tabs.removeFromLeft (92)); tabs.removeFromLeft (4); }
+        const int tabW = kLowTabs > 6 ? 84 : 92;
+        for (int i = 0; i < kLowTabs; ++i) { lowTab[i].setBounds (tabs.removeFromLeft (tabW)); tabs.removeFromLeft (4); }
         a.removeFromTop (4);
        #if BETONG_XL
         // HYBRID: motor + tärningar till vänster, fyra rattar, blend-mätaren till höger
@@ -2741,6 +2775,25 @@ void BetongContent::resized()
         }
        #endif
 
+       #if BETONG_XL
+        // TID: remsan, knapparna och KRYP
+        {
+            tidArea = a;
+            auto t = a.withTrimmedTop (16);
+            auto kr = t.removeFromRight (70);
+            kKryp.setBounds (kr.removeFromTop (juce::jmin (kr.getHeight(), 70)));
+            t.removeFromRight (6);
+            auto hk = t.removeFromRight (56);
+            krypHem.setBounds (hk.withSizeKeepingCentre (52, 24).translated (0, 6));
+            t.removeFromRight (16);
+            auto kn = t.removeFromRight (96);
+            tidPaBtn.setBounds (kn.removeFromTop (22)); kn.removeFromTop (4);
+            tidSlump.setBounds (kn.removeFromTop (20)); kn.removeFromTop (4);
+            tidRak.setBounds (kn.removeFromTop (20));
+            t.removeFromRight (12);
+            tidRemsa->setBounds (t);
+        }
+       #endif
         // FRIKTION
         {
             auto f = a;

@@ -206,6 +206,10 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             f (BetongProcessor::padId (p, "sstorl"), n + "sampel storlek", { 0.0f, 1.0f }, 0.5f);
         }
     }
+    // TID + KRYP (samma motor som KUGGE)
+    for (int i = 0; i < 16; ++i) f ("tidsteg" + String (i), "TID " + String (i + 1), { 0.0f, 1.0f }, 0.5f);
+    b ("tidpa", String::fromUTF8 ("TID PÅ"), false);
+    f ("kryp", "KRYP", { 0.0f, 1.0f }, 0.0f);
    #endif
     return layout;
 }
@@ -262,6 +266,8 @@ BetongProcessor::BetongProcessor()
         xp[(size_t) p] = { raw (padId (p, "eng")), raw (padId (p, "blend")), raw (padId (p, "ton")),
                            raw (padId (p, "kar")), raw (padId (p, "len")),
                            raw (padId (p, "smode")), raw (padId (p, "sdjup")), raw (padId (p, "sstorl")) };
+    for (int i = 0; i < 16; ++i) pTidSteg[(size_t) i] = raw ("tidsteg" + juce::String (i));
+    pTidPa = raw ("tidpa"); pKryp = raw ("kryp");
    #endif
 
     // Startläge: rena grundkitet, grundmönstret och fuktigt betonggolv
@@ -1237,6 +1243,15 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
     if (motorOn) glitch = juce::jmin (1.0f, glitch + motor::glitchBoost (ms, motor::energyAt (ms, ppqStart / 4.0)));
     const double ppqPerMs = bpm / 60000.0;
     const auto fk = readFric();
+    uiPpq.store (ppqStart);
+   #if BETONG_XL
+    betong::tid::Cfg tc;
+    for (int i = 0; i < 16; ++i) tc.steg[i] = pTidSteg[(size_t) i]->load();
+    tc.pa = pTidPa->load() > 0.5f; tc.kryp = pKryp->load(); tc.fran = krypFran.load (std::memory_order_relaxed);
+    const double tidMarg = tc.pa ? 1.6 : 0.0;   // TID kan flytta ett slag drygt en kvartsnot inom takten
+   #else
+    const double tidMarg = 0.0;
+   #endif
     // hur långt bakåt i tiden ett slag kan ha dragits in i det här blocket
     const double maxShiftPpq = fk.any ? fk.maxMs * ppqPerMs + 0.125 + 0.35 : 0.0;
 
@@ -1269,8 +1284,8 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
         const bool fillRoll = fill && li > 0 && lane.pad >= 4 && lane.pad <= 7;
         const bool fillDouble = fill && li > 0 && ! fillRoll;
 
-        const auto first = (juce::int64) std::floor ((ppqStart - maxShiftPpq) * spb) - 1;
-        const auto last = (juce::int64) std::floor (ppqEnd * spb) + 1; // +1: mikrotiming kan dra nästa slag hit
+        const auto first = (juce::int64) std::floor ((ppqStart - maxShiftPpq - tidMarg - (tidMarg > 0 ? 0.02 : 0.0)) * spb) - 1;
+        const auto last = (juce::int64) std::floor ((ppqEnd + tidMarg) * spb) + 1; // +1: mikrotiming kan dra nästa slag hit
         for (auto n = juce::jmax ((juce::int64) 0, first); n <= last; ++n)
         {
             Step st = effectiveStep (seq, li, n, 0);
@@ -1315,11 +1330,21 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
             FricHit fh;
             if (fk.any && ! fillRoll) fh = friktionHit (seq, li, n, spb, role, st, fk);
             if (! grid) t0 += fh.shiftMs * ppqPerMs;   // GRID: friktionen får forma ljudet men aldrig flytta slaget
+           #if BETONG_XL
+            // KRYP: spårets timing kryper långsamt (aldrig kicken, inte i GRID)
+            if (! grid && role != motor::Kick) t0 += betong::tid::krypMs (tc, li, (juce::int64) std::floor ((double) n / spb / 4.0)) * ppqPerMs;
+            const double nom = (double) n / spb, extra = t0 - nom;   // TID flyttar rutnätet, släp och swing följer med
+           #endif
             const int rat = ratOverride > 0 ? ratOverride : juce::jlimit (1, 4, (int) st.ratchet);
             for (int k = 0; k < rat; ++k)
             {
                 // täta ratchets släpar också mer och mer
+               #if BETONG_XL
+                const double tk = (tc.pa ? betong::tid::pos (tc, nom + (double) k / (spb * rat)) + extra : t0 + (double) k / (spb * rat))
+                                  + (k > 0 && ! grid ? fk.troghet * 4.0 * k * ppqPerMs : 0.0);
+               #else
                 const double tk = t0 + (double) k / (spb * rat) + (k > 0 && ! grid ? fk.troghet * 4.0 * k * ppqPerMs : 0.0);
+               #endif
                 if (tk < ppqStart || tk >= ppqEnd) continue;
                 if (st.prob < 100 && audioRng.nextInt (100) >= st.prob) continue;
                 int offset = juce::jlimit (0, numSamples - 1, (int) ((tk - ppqStart) * samplesPerBeat));
@@ -1350,7 +1375,11 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
             // MIKRO-RATCHET: slaget studsar 2-3 gånger, snabbare och svagare, som en repig nål eller en sen kvintol
             if (fh.stutter > 0 && ! (st.prob < 100 && h01 (77) * 100.0f >= (float) st.prob))
             {
+               #if BETONG_XL
+                double tb = tc.pa ? betong::tid::pos (tc, nom) + extra : t0;
+               #else
                 double tb = t0;
+               #endif
                 for (int b = 1; b <= fh.stutter; ++b)
                 {
                     tb += 0.1 * (1.0 - 0.18 * (b - 1));   // 1/32-kvintoler som tätnar
@@ -3242,3 +3271,17 @@ void BetongProcessor::dicePocket()
 juce::AudioProcessorEditor* BetongProcessor::createEditor() { return new BetongEditor (*this); }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new BetongProcessor(); }
+
+#if BETONG_XL
+// TID: SLUMP ger de flesta 16-delar raka och några korta eller långa. Ettan i takten rörs inte.
+void BetongProcessor::slumpaTid()
+{
+    auto& r = juce::Random::getSystemRandom();
+    setParam ("tidsteg0", 0.5f);
+    for (int i = 1; i < 16; ++i)
+        setParam ("tidsteg" + juce::String (i), r.nextFloat() < 0.55f ? 0.5f : (r.nextBool() ? 0.2f + 0.2f * r.nextFloat() : 0.62f + 0.3f * r.nextFloat()));
+    setParam ("tidpa", 1.0f);
+}
+void BetongProcessor::rakTid() { for (int i = 0; i < 16; ++i) setParam ("tidsteg" + juce::String (i), 0.5f); }
+void BetongProcessor::krypHem() { krypFran.store ((juce::int64) std::floor (uiPpq.load() / 4.0 + 1e-9), std::memory_order_relaxed); }
+#endif

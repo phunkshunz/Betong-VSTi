@@ -16,8 +16,14 @@ static int panel (const char* path, int tab)
     std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
     ed->setSize (BetongContent::W, BetongContent::H);
     ed->resized();
-    static const char* tabs[] = { "FRIKTION", "EFFEKTER", "SPELA", "LEVANDE", "HYBRID", "PERFORMANCE" };
-    if (tab >= 0 && tab < 6)
+    static const char* tabs[] = { "FRIKTION", "EFFEKTER", "SPELA", "LEVANDE", "HYBRID", "PERFORMANCE", "TID" };
+    if (tab == 6)
+    {
+        const float td[16] = { 0.5f, 0.5f, 0.78f, 0.3f, 0.5f, 0.5f, 0.62f, 0.5f, 0.5f, 0.25f, 0.85f, 0.5f, 0.5f, 0.5f, 0.7f, 0.4f };
+        for (int i = 0; i < 16; ++i) p.setParam ("tidsteg" + String (i), td[i]);
+        p.setParam ("tidpa", 1.0f); p.setParam ("kryp", 0.35f);
+    }
+    if (tab >= 0 && tab < 7)
     {
         std::function<void (Component&)> walk = [&] (Component& c)
         {

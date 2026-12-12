@@ -3,6 +3,7 @@
 #include "PluginProcessor.h"
 #if BETONG_XL
  #include "Licens.h"
+ #include "TidRemsa.h"
 #endif
 #include "Gui.h"
 #include "About.h"
@@ -370,8 +371,8 @@ private:
     juce::TooltipWindow tooltips { this, 700 };
     int sidePage = 0;   // 0 filter, 1 euklid, 2 motor
     // den nedre delen: FRIKTION, EFFEKTER och SPELA i flikar
-    static constexpr int kLowTabs = betong::kIsXl ? 6 : 4;   // XL: + HYBRID och PERFORMANCE
-    juce::TextButton lowTab[6];
+    static constexpr int kLowTabs = betong::kIsXl ? 7 : 4;   // XL: + HYBRID, PERFORMANCE och TID
+    juce::TextButton lowTab[7];
    #if BETONG_XL
     // HYBRID-fliken: syntrösten på vald pad
     Knob kBlend, kTon, kKar, kLen, kSDjup, kSStorl;
@@ -387,6 +388,13 @@ private:
     std::array<juce::TextButton, 3> loopButtons;
     std::array<juce::TextButton, 4> holdButtons;
     juce::Rectangle<int> perfArea, perfRollArea, perfLoopArea, perfHoldArea;
+    // TID-fliken: TID + KRYP (samma motor som KUGGE)
+    std::unique_ptr<TidRemsa> tidRemsa;
+    juce::TextButton tidPaBtn { juce::String::fromUTF8 ("TID PÅ") }, tidSlump { "SLUMP" }, tidRak { "RAKT" }, krypHem { "HEM" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> tidPaAtt;
+    Knob kKryp;
+    juce::Rectangle<int> tidArea;
+    std::vector<juce::Component*> tidComponents();
     std::vector<juce::Component*> perfComponents();
     int shownXlPad = -1;
    #endif

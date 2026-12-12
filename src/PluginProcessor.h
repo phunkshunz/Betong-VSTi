@@ -1,4 +1,5 @@
 #pragma once
+#include "Tid.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <deque>
@@ -156,6 +157,14 @@ public:
     std::atomic<bool> internalPlay { false };
     std::atomic<bool> hostPlaying { false };
     std::atomic<double> currentBpm { 130.0 };
+    std::atomic<double> uiPpq { 0.0 };   // var sekvensern står (för GUI:t)
+   #if BETONG_XL
+    // TID + KRYP: HEM = allt som krupit börjar om från takten som spelas nu
+    std::atomic<juce::int64> krypFran { 0 };
+    void slumpaTid();
+    void rakTid();
+    void krypHem();
+   #endif
 
    #if BETONG_XL
     // BETONG XL: syntrösten på varje pad. Tärningen slumpar motor, blend och rattar för en pad.
@@ -171,6 +180,9 @@ public:
    #endif
 
 private:
+   #if BETONG_XL
+    std::array<std::atomic<float>*, 16> pTidSteg {}; std::atomic<float> *pTidPa = nullptr, *pKryp = nullptr;
+   #endif
     void timerCallback() override;
     void pushUndo();
     juce::ValueTree buildState();
