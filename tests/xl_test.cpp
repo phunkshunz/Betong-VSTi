@@ -12,6 +12,7 @@ struct PH : AudioPlayHead { int64 s = 0; Optional<PositionInfo> getPosition() co
 
 static int panel (const char* path, int tab)
 {
+    sprak::laddaOm(); sprak::sattEngelska (false);   // svenska fliknamn, så att klicket hittar rätt flik
     BetongProcessor p; p.setRateAndBufferSizeDetails (48000, 512); p.prepareToPlay (48000, 512);
     std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
     ed->setSize (BetongContent::W, BetongContent::H);
