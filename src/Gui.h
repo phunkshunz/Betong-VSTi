@@ -1,3 +1,4 @@
+#include "Tele.h"
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -5,26 +6,26 @@
 #include "Identity.h"
 #include "Sprak.h"
 
-// Utseende: fuktig betong, natriumorange och kall cyan.
+// Utseende: Maskinhallen · emalj och mässing.
 namespace BetongColours
 {
-const juce::Colour ground   { 0xff121314 };
-const juce::Colour panel    { 0xff1a1c1e };
-const juce::Colour raised   { 0xff232527 };
-const juce::Colour line     { 0xff2c2f32 };
-const juce::Colour line2    { 0xff34383b };
-const juce::Colour text     { 0xffd9d6cf };
-const juce::Colour muted    { 0xff8b8e91 };
+const juce::Colour ground   { 0xff201f1b };
+const juce::Colour panel    { 0xff45463e };
+const juce::Colour raised   { 0xff36352e };
+const juce::Colour line     { 0xff706852 };
+const juce::Colour line2    { 0xffa99471 };
+const juce::Colour text     { 0xfff8eed2 };
+const juce::Colour muted    { 0xffe3d6ba };
 // accentfärgen: natriumorange i BETONG, glödande smidesrött i SMIDET
-const juce::Colour sodium   { betong::kIsSmidet ? 0xffff4a1c : 0xffff8a1f };
-const juce::Colour sodiumDk { betong::kIsSmidet ? 0xffb8321a : 0xffc96a16 };
-const juce::Colour cold     { 0xff4fd1e0 };
-const juce::Colour coldDk   { 0xff2ea7b5 };
+const juce::Colour sodium   { betong::kIsSmidet ? 0xffff4a1c : 0xffefba68 };
+const juce::Colour sodiumDk { betong::kIsSmidet ? 0xffb8321a : 0xffc18c54 };
+const juce::Colour cold     { 0xffd9c79d };
+const juce::Colour coldDk   { 0xffbfa67b };
 const juce::Colour concrete { 0xffb9b6ae };
 
 inline juce::Colour lane (int i)
 {
-    static const juce::Colour c[] = { sodium, sodiumDk, concrete, cold, coldDk, concrete.darker (0.3f), juce::Colour (0xffffb066), juce::Colour (0xff9be7f0) };
+    static const juce::Colour c[] = { sodium, sodiumDk, concrete, cold, coldDk, concrete.darker (0.3f), juce::Colour (0xffdd9772), juce::Colour (0xff9ecfb7) };
     return c[(size_t) juce::jlimit (0, 7, i)];
 }
 } // namespace BetongColours
@@ -66,40 +67,8 @@ public:
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
                            float startAngle, float endAngle, juce::Slider& s) override
     {
-        using namespace BetongColours;
-        auto bounds = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (2.0f);
-        const float size = juce::jmin (bounds.getWidth(), bounds.getHeight());
-        auto r = juce::Rectangle<float> (size, size).withCentre (bounds.getCentre());
-        const float thick = juce::jmax (2.5f, size * 0.09f);
-        const auto arcR = r.reduced (thick * 0.5f);
-        const float angle = startAngle + pos * (endAngle - startAngle);
-        const auto accent = s.findColour (juce::Slider::rotarySliderFillColourId);
-
-        juce::Path track;
-        track.addCentredArc (arcR.getCentreX(), arcR.getCentreY(), arcR.getWidth() * 0.5f, arcR.getHeight() * 0.5f, 0, startAngle, endAngle, true);
-        g.setColour (line);
-        g.strokePath (track, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-
-        // bipolära rattar (min < 0) fylls från mitten
-        const bool bipolar = s.getMinimum() < 0.0 && s.getMaximum() > 0.0;
-        const float from = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
-        juce::Path val;
-        val.addCentredArc (arcR.getCentreX(), arcR.getCentreY(), arcR.getWidth() * 0.5f, arcR.getHeight() * 0.5f, 0,
-                           juce::jmin (from, angle), juce::jmax (from, angle), true);
-        g.setColour (s.isEnabled() ? accent : muted);
-        g.strokePath (val, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::butt));
-
-        auto body = r.reduced (thick * 1.7f);
-        g.setColour (raised);
-        g.fillEllipse (body);
-        g.setColour (line2);
-        g.drawEllipse (body, 1.0f);
-
-        juce::Path ptr;
-        const float pl = body.getWidth() * 0.32f;
-        ptr.addRoundedRectangle (-1.5f, -body.getHeight() * 0.5f + 3.0f, 3.0f, pl, 1.5f);
-        g.setColour (juce::Colour (0xfff2efe8));
-        g.fillPath (ptr, juce::AffineTransform::rotation (angle).translated (body.getCentreX(), body.getCentreY()));
+        tele::dial(g,x+w*.5f,y+h*.5f,juce::jmin(w,h)*.47f,startAngle+pos*(endAngle-startAngle),startAngle,endAngle,
+                   juce::Colour(!s.isEnabled()?0xff928776:s.isMouseOverOrDragging()?0xffefba68:0xffdfc698));
     }
 
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over, bool down) override
@@ -109,8 +78,7 @@ public:
         auto c = b.getToggleState() ? b.findColour (juce::TextButton::buttonOnColourId) : bg;
         if (down) c = c.brighter (0.15f);
         else if (over) c = c.brighter (0.06f);
-        g.setColour (c);
-        g.fillRoundedRectangle (r, 4.0f);
+        tele::metal(g,r,c);
         g.setColour (b.getToggleState() ? c : (over ? sodium.withAlpha (0.6f) : line2));
         g.drawRoundedRectangle (r, 4.0f, 1.0f);
     }
@@ -123,7 +91,7 @@ public:
     {
         using namespace BetongColours;
         auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
-        g.setColour (raised); g.fillRoundedRectangle (r, 4.0f);
+        tele::metal(g,r,ground,4.0f);
         g.setColour (box.hasKeyboardFocus (true) ? sodium : line2); g.drawRoundedRectangle (r, 4.0f, 1.0f);
         juce::Path arrow;
         const float ax = (float) w - 14.0f, ay = (float) h * 0.5f;
@@ -203,13 +171,10 @@ public:
 inline void drawPanel (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title, const juce::String& sub = {})
 {
     using namespace BetongColours;
-    g.setColour (panel);
-    g.fillRoundedRectangle (r.toFloat(), 6.0f);
-    g.setColour (line);
-    g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.0f, 1.0f);
+    tele::enamel(g,r.toFloat());
     if (title.isNotEmpty())
     {
-        auto t = r.reduced (12, 8).removeFromTop (16);
+        auto t = r.reduced (17, 8).removeFromTop (16);
         g.setColour (text);
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
         g.drawText (sprak::tr (title), t, juce::Justification::centredLeft, true);
