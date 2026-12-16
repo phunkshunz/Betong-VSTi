@@ -83,7 +83,7 @@ int WaveView::sampleForX (float x, int len) const { return juce::jlimit (0, len,
 
 void WaveView::paint (juce::Graphics& g)
 {
-    g.setColour (juce::Colour (0xff141516));
+    g.setColour (juce::Colour (0xff181813));
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
 
     auto info = proc.getPad (proc.selectedPad);
@@ -104,7 +104,7 @@ void WaveView::paint (juce::Graphics& g)
     for (int c = 0; c < (int) peaks.size(); ++c)
     {
         const bool inSlice = c >= (int) x0 && c <= (int) x1;
-        g.setColour (inSlice ? sodium : juce::Colour (0xff5b5f63));
+        g.setColour (inSlice ? sodium : juce::Colour (0xff756d5d));
         const auto [lo, hi] = peaks[(size_t) c];
         g.fillRect ((float) c, mid - hi * scale, 1.0f, juce::jmax (1.0f, (hi - lo) * scale));
     }
@@ -201,10 +201,9 @@ void PadGrid::paint (juce::Graphics& g)
         auto r = padBounds (i).toFloat();
         int laneIdx = -1;
         for (int l = 0; l < kLanes; ++l) if (pat.lanes[(size_t) l].pad == i) { laneIdx = l; break; }
-        const auto col = laneIdx >= 0 ? BetongColours::lane (laneIdx) : juce::Colour (0xff5b5f63);
+        const auto col = laneIdx >= 0 ? BetongColours::lane (laneIdx) : juce::Colour (0xff756d5d);
 
-        g.setColour (raised.interpolatedWith (col, flash[(size_t) i] * 0.45f));
-        g.fillRoundedRectangle (r, 4.0f);
+        tele::metal(g, r, raised.interpolatedWith (col, flash[(size_t) i] * 0.55f), 4.0f);
         g.setColour (i == proc.selectedPad ? sodium : line2);
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, i == proc.selectedPad ? 2.0f : 1.0f);
 
@@ -454,8 +453,10 @@ void StepGrid::paint (juce::Graphics& g)
         }
         const bool beat = (i % 4) == 0;
         const float alpha = st.ghost ? 0.38f : (st.prob < 100 ? 0.45f + st.prob * 0.004f : 1.0f);
-        g.setColour (st.on ? col.withAlpha (alpha) : (beat ? juce::Colour (0xff2a2d30) : raised));
+        g.setColour (st.on ? col.withAlpha (alpha) : (beat ? juce::Colour (0xff25231e) : raised));
         g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (st.on ? juce::Colours::white.withAlpha(0.35f) : juce::Colours::black.withAlpha(0.45f));
+        g.drawHorizontalLine(int(r.getY()+1),r.getX()+2,r.getRight()-2);
         if (st.on && st.accent)
         {
             g.setColour (juce::Colours::white.withAlpha (0.85f));
@@ -670,7 +671,7 @@ LaneRow::LaneRow (BetongProcessor& p, int laneIndex, std::function<void (int)> o
         b->setClickingTogglesState (true);
         addAndMakeVisible (*b);
     }
-    muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff6b6f73));
+    muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff827861));
     soloButton.setColour (juce::TextButton::buttonOnColourId, cold);
     euclidButton.setTooltip (utf8 ("Euklidiskt läge: sprider slagen jämnt"));
     lockButton.setTooltip (utf8 ("Lås spåret så att slumpen inte rör det"));
@@ -1463,7 +1464,7 @@ void RingView::paint (juce::Graphics& g)
     const float band = (R * 0.8f) / (float) kLanes;
     const bool running = proc.hostPlaying.load() || proc.internalPlay.load();
 
-    g.setColour (juce::Colour (0xff141516));
+    g.setColour (juce::Colour (0xff181813));
     g.fillEllipse (juce::Rectangle<float> (R * 2.0f + 8.0f, R * 2.0f + 8.0f).withCentre (c));
 
     for (int l = 0; l < kLanes; ++l)
@@ -1493,7 +1494,7 @@ void RingView::paint (juce::Graphics& g)
             }
             else
             {
-                g.setColour (juce::Colour (0xff3a3e42));
+                g.setColour (juce::Colour (0xff524e42));
                 g.fillEllipse (juce::Rectangle<float> (dot * 0.7f, dot * 0.7f).withCentre (p));
             }
             if (running && i == cur)
@@ -1518,13 +1519,13 @@ void RingView::paint (juce::Graphics& g)
         }
         auto badge = [&] (juce::Rectangle<int> b, const juce::String& t, bool active, juce::Colour onCol)
         {
-            g.setColour (active ? onCol : juce::Colour (0xff2a2d30));
+            g.setColour (active ? onCol : juce::Colour (0xff25231e));
             g.fillRoundedRectangle (b.toFloat(), 3.0f);
             g.setColour (active ? juce::Colours::white : muted);
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
             g.drawText (t, b, juce::Justification::centred, false);
         };
-        badge (lr.mute, "M", ln.mute, juce::Colour (0xff8a8f94));
+        badge (lr.mute, "M", ln.mute, juce::Colour (0xff988c71));
         badge (lr.solo, "S", ln.solo, cold.darker (0.2f));
         badge (lr.load, "+", false, sodium);
         if (! lr.narrow) row.setRight (lr.mute.getX() - 6);

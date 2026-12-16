@@ -6,7 +6,7 @@
 #include "Identity.h"
 #include "Sprak.h"
 
-// Utseende: fuktig betong, natriumorange och kall cyan.
+// Utseende: Maskinhallen · emalj och mässing.
 namespace BetongColours
 {
 const juce::Colour ground   { 0xff201f1b };
@@ -17,15 +17,15 @@ const juce::Colour line2    { 0xffa99471 };
 const juce::Colour text     { 0xfff8eed2 };
 const juce::Colour muted    { 0xffe3d6ba };
 // accentfärgen: natriumorange i BETONG, glödande smidesrött i SMIDET
-const juce::Colour sodium   { betong::kIsSmidet ? 0xffff4a1c : 0xffff8a1f };
-const juce::Colour sodiumDk { betong::kIsSmidet ? 0xffb8321a : 0xffc96a16 };
+const juce::Colour sodium   { betong::kIsSmidet ? 0xffff4a1c : 0xffefba68 };
+const juce::Colour sodiumDk { betong::kIsSmidet ? 0xffb8321a : 0xffc18c54 };
 const juce::Colour cold     { 0xffd9c79d };
 const juce::Colour coldDk   { 0xffbfa67b };
 const juce::Colour concrete { 0xffb9b6ae };
 
 inline juce::Colour lane (int i)
 {
-    static const juce::Colour c[] = { sodium, sodiumDk, concrete, cold, coldDk, concrete.darker (0.3f), juce::Colour (0xffffb066), juce::Colour (0xff9be7f0) };
+    static const juce::Colour c[] = { sodium, sodiumDk, concrete, cold, coldDk, concrete.darker (0.3f), juce::Colour (0xffdd9772), juce::Colour (0xff9ecfb7) };
     return c[(size_t) juce::jlimit (0, 7, i)];
 }
 } // namespace BetongColours
@@ -91,7 +91,7 @@ public:
     {
         using namespace BetongColours;
         auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
-        g.setColour (raised); g.fillRoundedRectangle (r, 4.0f);
+        tele::metal(g,r,ground,4.0f);
         g.setColour (box.hasKeyboardFocus (true) ? sodium : line2); g.drawRoundedRectangle (r, 4.0f, 1.0f);
         juce::Path arrow;
         const float ax = (float) w - 14.0f, ay = (float) h * 0.5f;
