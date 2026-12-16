@@ -1,3 +1,4 @@
+#include "Tele.h"
 #include "PluginEditor.h"
 #include "Presets.h"
 
@@ -2265,7 +2266,7 @@ void BetongContent::timerCallback()
 
 void BetongContent::paint (juce::Graphics& g)
 {
-    g.fillAll (ground);
+    tele::chassis(g,getWidth(),getHeight());
 
     // header
     drawPanel (g, headerArea, {});
@@ -2273,7 +2274,7 @@ void BetongContent::paint (juce::Graphics& g)
     auto logo = h.removeFromLeft (140);
     g.setColour (sodium);
     g.setFont (juce::FontOptions (31.0f, juce::Font::bold).withHorizontalScale (0.78f));
-    g.drawText (BETONG_PRODUCT_NAME, logo.removeFromTop (30), juce::Justification::centredLeft);
+    tele::plaque(g,(logo.removeFromTop (30)).toFloat().reduced(1),BETONG_PRODUCT_NAME);
     g.setColour (muted);
     g.setFont (juce::FontOptions (9.5f));
     g.drawText (utf8 (BETONG_TAGLINE " · MASKINHALLEN"), logo, juce::Justification::topLeft);
