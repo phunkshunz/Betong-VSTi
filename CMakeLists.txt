@@ -143,3 +143,9 @@ if(BETONG_SNAPSHOT)
         JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XRENDER=0 JUCE_USE_XSHM=0 JUCE_ALSA=0 JUCE_JACK=0)
     target_link_libraries(BetongStartTest PRIVATE BetongData juce::juce_audio_utils juce::juce_audio_formats juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
 endif()
+
+# Render the real plugin editor in CI without installing it into a DAW.
+add_executable(TelePanelCheck EXCLUDE_FROM_ALL tests/PanelCheck.cpp)
+target_include_directories(TelePanelCheck PRIVATE $<TARGET_PROPERTY:Betong,INCLUDE_DIRECTORIES>)
+target_compile_definitions(TelePanelCheck PRIVATE JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1)
+target_link_libraries(TelePanelCheck PRIVATE Betong)
