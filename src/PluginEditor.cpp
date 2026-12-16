@@ -82,7 +82,7 @@ int WaveView::sampleForX (float x, int len) const { return juce::jlimit (0, len,
 
 void WaveView::paint (juce::Graphics& g)
 {
-    g.setColour (juce::Colour (0xffe4e0d5));
+    g.setColour (juce::Colour (0xff111213));
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
 
     auto info = proc.getPad (proc.selectedPad);
@@ -103,7 +103,7 @@ void WaveView::paint (juce::Graphics& g)
     for (int c = 0; c < (int) peaks.size(); ++c)
     {
         const bool inSlice = c >= (int) x0 && c <= (int) x1;
-        g.setColour (inSlice ? sodium : juce::Colour (0xff68685f));
+        g.setColour (inSlice ? sodium : juce::Colour (0xffc6bba6));
         const auto [lo, hi] = peaks[(size_t) c];
         g.fillRect ((float) c, mid - hi * scale, 1.0f, juce::jmax (1.0f, (hi - lo) * scale));
     }
@@ -200,7 +200,7 @@ void PadGrid::paint (juce::Graphics& g)
         auto r = padBounds (i).toFloat();
         int laneIdx = -1;
         for (int l = 0; l < kLanes; ++l) if (pat.lanes[(size_t) l].pad == i) { laneIdx = l; break; }
-        const auto col = laneIdx >= 0 ? BetongColours::lane (laneIdx) : juce::Colour (0xff68685f);
+        const auto col = laneIdx >= 0 ? BetongColours::lane (laneIdx) : juce::Colour (0xffc6bba6);
 
         g.setColour (raised.interpolatedWith (col, flash[(size_t) i] * 0.45f));
         g.fillRoundedRectangle (r, 4.0f);
@@ -453,7 +453,7 @@ void StepGrid::paint (juce::Graphics& g)
         }
         const bool beat = (i % 4) == 0;
         const float alpha = st.ghost ? 0.38f : (st.prob < 100 ? 0.45f + st.prob * 0.004f : 1.0f);
-        g.setColour (st.on ? col.withAlpha (alpha) : (beat ? juce::Colour (0xffa19b8d) : raised));
+        g.setColour (st.on ? col.withAlpha (alpha) : (beat ? juce::Colour (0xff51514a) : raised));
         g.fillRoundedRectangle (r, 3.0f);
         if (st.on && st.accent)
         {
@@ -1462,7 +1462,7 @@ void RingView::paint (juce::Graphics& g)
     const float band = (R * 0.8f) / (float) kLanes;
     const bool running = proc.hostPlaying.load() || proc.internalPlay.load();
 
-    g.setColour (juce::Colour (0xffe4e0d5));
+    g.setColour (juce::Colour (0xff111213));
     g.fillEllipse (juce::Rectangle<float> (R * 2.0f + 8.0f, R * 2.0f + 8.0f).withCentre (c));
 
     for (int l = 0; l < kLanes; ++l)
@@ -1492,7 +1492,7 @@ void RingView::paint (juce::Graphics& g)
             }
             else
             {
-                g.setColour (juce::Colour (0xffa19b8d));
+                g.setColour (juce::Colour (0xff51514a));
                 g.fillEllipse (juce::Rectangle<float> (dot * 0.7f, dot * 0.7f).withCentre (p));
             }
             if (running && i == cur)
@@ -1517,7 +1517,7 @@ void RingView::paint (juce::Graphics& g)
         }
         auto badge = [&] (juce::Rectangle<int> b, const juce::String& t, bool active, juce::Colour onCol)
         {
-            g.setColour (active ? onCol : juce::Colour (0xffa19b8d));
+            g.setColour (active ? onCol : juce::Colour (0xff51514a));
             g.fillRoundedRectangle (b.toFloat(), 3.0f);
             g.setColour (active ? juce::Colours::white : muted);
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
@@ -1732,7 +1732,7 @@ BetongContent::BetongContent (BetongProcessor& p)
             { &kInterlock, "interlock", "INTERLOCK", cold, "Spåren lyssnar på varandra: clap/rim före perc före hats. Upp till 50 %: krockande slag duckas i volym och svans. Över 50 %: det svagare slaget flyttas 1/32 eller 1/64 bakåt som ett spökslag, så trummorna svarar varandra." },
             { &kMRatchet, "mratchet", "MIKRO-RATCHET", cold, "Chans att ett slag studsar 2-3 gånger, snabbare och svagare, som en repig nål eller en sen kvintol. Aldrig på taktslagen." },
             { &kVDecay, "vdecay", "VEL → DECAY", concrete, "Spökslag och sena slag blir kortare och mörkare, accenter öppnar sin svans." },
-            { &kGlue, "tapeglue", "TAPE GLUE", juce::Colour (0xff99402b), "Kicken trycker ner svansarna från resten (pump) och allt går genom en varm, asymmetrisk bandmättnad. Maskinen andas i baktakt." },
+            { &kGlue, "tapeglue", "TAPE GLUE", juce::Colour (0xffc57c36), "Kicken trycker ner svansarna från resten (pump) och allt går genom en varm, asymmetrisk bandmättnad. Maskinen andas i baktakt." },
         };
         for (auto& k : kd)
         {
@@ -1977,7 +1977,7 @@ BetongContent::BetongContent (BetongProcessor& p)
         // SMIDET: ringarna är maskinen. Inget vågformsfönster, inga pads; spåret redigeras i smedjepanelen.
         kHammer.attach (s, "hammer", "HAMMARE");
         kGlow.attach (s, "glow", utf8 ("GLÖD"));
-        kGlow.setAccent (juce::Colour (0xff99402b));
+        kGlow.setAccent (juce::Colour (0xffc57c36));
         kHammer.slider.setTooltip (utf8 ("Hammare: tätare, hårdare och fler skurar på en gång"));
         kGlow.slider.setTooltip (utf8 ("Glöd: resonans, drive och mer rumble"));
         soundButton.setTooltip (utf8 ("Välj ljud för det valda spåret"));
@@ -2269,11 +2269,11 @@ void BetongContent::paint (juce::Graphics& g)
     g.fillAll (ground);
 
     // header
-    drawPanel (g, headerArea, {});
+
     auto h = headerArea.reduced (12, 6);
     auto logo = h.removeFromLeft (140);
     g.setColour (sodium);
-    g.setFont (juce::FontOptions (31.0f, juce::Font::bold).withHorizontalScale (0.78f));
+    g.setFont (juce::FontOptions (34.0f, juce::Font::bold).withHorizontalScale (0.82f));
     g.drawText (BETONG_PRODUCT_NAME, logo.removeFromTop (30), juce::Justification::centredLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (9.5f));
