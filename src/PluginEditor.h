@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "RackPanel.h"
 #if BETONG_XL
  #include "Licens.h"
  #include "TidRemsa.h"
@@ -471,6 +472,7 @@ private:
     BetongProcessor& proc;
     std::unique_ptr<BetongContent> content;
     sprak::Knapp sprakKnapp;
+    lab::RackPanel rackPanel{proc};
    #if BETONG_XL
     licens::Ruta licensRuta;   // ber om nyckeln tills BETONG XL är upplåst
    #endif

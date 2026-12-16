@@ -214,6 +214,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     b ("egnaut", String::fromUTF8 ("EGNA UTGÅNGAR"), false);
     f ("kryp", "KRYP", { 0.0f, 1.0f }, 0.0f);
    #endif
+    lab::add(layout);
     return layout;
 }
 
@@ -222,6 +223,7 @@ BetongProcessor::BetongProcessor()
     : AudioProcessor (makeBuses()),
       apvts (*this, nullptr, "BETONG", createLayout())
 {
+    rack.bind(apvts);
    #if BETONG_XL
     #if BETONG_TEST_UNLOCKED
     licens::upplast().store (true);   // bara testverktygen
@@ -349,6 +351,11 @@ void BetongProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     maxBlock = juce::jmax (32, samplesPerBlock);
     midiOutBuf.ensureSize (4096);
     midiQueueN = 0;
+    colourBus.prepare(sr,maxBlock);
+    align.setSize(2*kLanes,colourBus.latency+1);align.clear();alignAt=0;
+    hits.setSize(kBuses,maxBlock); padTriggers.setSize(kPads,maxBlock);
+    std::fill_n(alternation,16,0u);
+    drums={}; sweepClock=0; temperature=0;
     for (auto& b : laneBufs) b.setSize (2, maxBlock);
     for (auto& c : chains) c.prepare (sr, maxBlock);
     sendA.setSize (2, maxBlock); sendB.setSize (1, maxBlock);
@@ -371,7 +378,7 @@ void BetongProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     glueBuf.assign ((size_t) maxBlock, 1.0f);
     throwEnv.fill (0.0f);
     pumpEnv = 0.0f;
-    setLatencySamples (juce::roundToInt (chains[0].getLatency()));
+    setLatencySamples (colourBus.latency + juce::roundToInt (chains[0].getLatency()));
 }
 
 //==============================================================================
@@ -641,9 +648,14 @@ void BetongProcessor::flushMidi (juce::MidiBuffer& out, int total, bool allOff)
     midiQueueN = k;
 }
 
-void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, bool chokeLane, float semi, int flags, float decayMul, float dark)
+void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, bool chokeLane, float semi, int flags, float decayMul, float dark,const betong::Step* locks)
 {
     if (midiEmit) emitMidi (pad, lane, gain, offset, semi);
+    int swapMode=(int)rack[110+pad*2];
+    if((swapMode==1 && (alternation[pad]++&1u)) || (swapMode==2 && gain<.6f) || (swapMode==3 && gain>.85f)){
+        int partner=(int)rack[111+pad*2];
+        if(padSlots[(size_t)partner].sample.load())pad=partner;
+    }
     auto& slot = padSlots[(size_t) pad];
     const Sample* s = slot.sample.load();
    #if BETONG_XL
@@ -670,6 +682,7 @@ void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, boo
         if ((chokeLane && v.lane == lane && lane < kLanes) || hatChoke || v.pad == pad)
         {
             v.releasing = true;
+            v.releaseAt=offset;
             v.fadeStep = 1.0f / (float) (0.004 * sr);
         }
     }
@@ -681,13 +694,14 @@ void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, boo
         if ((chokeLane && v.lane == lane && lane < kLanes) || hatChoke || v.pad == pad)
         {
             v.releasing = true;
+            v.releaseAt=offset;
             v.fadeStep = 1.0f / (float) (0.004 * sr);
         }
     }
     if (doSynth)
     {
         const float sg = hasSample ? std::sin (blend * juce::MathConstants<float>::halfPi) : 1.0f;
-        startSynthVoice (pad, lane, gain * sg, offset, semi, decayMul, (flags & 2) ? juce::jmax (dark, 0.0f) : dark);
+        startSynthVoice (pad, lane, gain * sg, offset, semi, decayMul, (flags & 2) ? juce::jmax (dark, 0.0f) : dark,locks);
     }
     if (! doSample)
     {
@@ -721,7 +735,13 @@ void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, boo
         v.gl = std::cos ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.4142f;
         v.gr = std::sin ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.4142f;
     }
-    v.delay = offset;
+    v.delay = juce::jmax(0,offset);
+    v.hit=juce::jlimit(.05f,1.f,gain);
+    v.dac=(int)rack[30+5*pad];
+    v.converter.prepare(v.dac,(float)sr);
+    const double tolerance=std::sin(13.547*(pad+1));
+    v.inc*=std::exp2(rack[3]*(.045*tolerance+.035*std::sin(temperature+pad))/12);
+    v.gain*=(float)(1+.042*rack[3]*tolerance);
     v.amp = 1.0f; v.fade = 1.0f; v.releasing = false;
     v.decayCoef = decay >= 0.999f ? 1.0f
                                   : std::exp (-1.0f / (float) ((0.015 * std::pow (250.0, (double) decay)) * sr * decayMul));
@@ -731,6 +751,12 @@ void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, boo
     // FRIKTION: spökslag blir mörkare (en enkel lågpass runt 2 kHz)
     v.dark = juce::jlimit (0.0f, 1.0f, dark);
     v.lpC = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 2000.0f / (float) sr);
+    if(locks){
+        constexpr float times[]{0,30,80,180,450}, tones[]{0,400,1200,3000,8000}, boosts[]{1,1.413f,2,4,8};
+        if(locks->decayLock)v.decayCoef=std::exp(-1000.f/((float)sr*times[locks->decayLock]));
+        if(locks->toneLock){v.dark=1;v.lpC=metal::coeff(tones[locks->toneLock],(float)sr);}
+        v.boost=boosts[locks->driveLock];
+    }
     v.lpL = v.lpR = 0.0f;
     v.samplesLeft = (int64_t) (sr * 40.0);
     // börjar slicen mitt i ljudet (eller baklänges) tonas den in på 1 ms mot klick
@@ -777,9 +803,13 @@ void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, boo
 
 void BetongProcessor::renderVoices (int numSamples)
 {
+    hits.clear(); padTriggers.clear();
+    temperature=std::fmod(temperature+.45*numSamples/sr,6.28318530718);
     for (auto& v : voices)
     {
         if (v.s == nullptr) continue;
+        int release=v.releaseAt;
+        v.releaseAt=std::max(0,v.releaseAt-numSamples);
         auto& out = laneBufs[(size_t) v.lane];
         float* oL = out.getWritePointer (0);
         float* oR = out.getWritePointer (1);
@@ -789,7 +819,14 @@ void BetongProcessor::renderVoices (int numSamples)
 
         if (v.delay >= numSamples) { v.delay -= numSamples; continue; } // svaj: slaget kommer i ett senare block
        #if BETONG_XL
-        if (v.smode != 0) { renderModeVoice (v, oL, oR, numSamples); v.delay = 0; continue; }
+        if(v.fresh){
+            v.fresh=false;
+            auto& trigger=hits.getWritePointer(v.lane)[v.delay];
+            trigger=std::max(trigger,v.hit);
+            padTriggers.setSample(v.pad,v.delay,v.gain);
+            routes[(size_t)v.pad]=v.lane;
+        }
+        if (v.smode != 0) { renderModeVoice (v, oL, oR, numSamples,release); v.delay = 0; continue; }
        #endif
         for (int i = v.delay; i < numSamples; ++i)
         {
@@ -807,12 +844,26 @@ void BetongProcessor::renderVoices (int numSamples)
             };
             float l = herm (inL[i0], inL[idx], inL[i2], inL[i3]);
             float r = herm (inR[i0], inR[idx], inR[i2], inR[i3]);
+            if(v.dac==1 && std::abs(v.inc)>1.001){
+                double limit=.95/std::abs(v.inc), sum=0, left=0,right=0;
+                for(int j=-11;j<=12;++j){
+                    double x=j-fr, angle=3.14159265359*x;
+                    double w=(std::abs(x)<1.e-7?limit:std::sin(angle*limit)/angle)*(.5+.5*std::cos(angle/12));
+                    int at=juce::jlimit(lo,hi,idx+j);
+                    sum+=w; left+=inL[at]*w; right+=inR[at]*w;
+                }
+                l=(float)(left/sum); r=(float)(right/sum);
+            } else if(v.dac>=2) v.converter.tick(l,r);
             if (v.dark > 0.0f)
             {
                 v.lpL += (l - v.lpL) * v.lpC; v.lpR += (r - v.lpR) * v.lpC;
                 l += (v.lpL - l) * v.dark; r += (v.lpR - r) * v.dark;
             }
 
+            if(v.boost>1){
+                l=fastTanh(l*v.boost)/std::sqrt(v.boost);
+                r=fastTanh(r*v.boost)/std::sqrt(v.boost);
+            }
             // mjuk start och mjukt slut mot klick
             float edgeG = v.att;
             if (v.att < 1.0f) v.att = juce::jmin (1.0f, v.att + v.attStep);
@@ -826,7 +877,7 @@ void BetongProcessor::renderVoices (int numSamples)
 
             v.pos += v.inc;
             v.amp *= v.decayCoef;
-            if (v.releasing) { v.fade -= v.fadeStep; if (v.fade <= 0.0f) { v.s = nullptr; break; } }
+            if (v.releasing && i>=release) { v.fade -= v.fadeStep; if (v.fade <= 0.0f) { v.s = nullptr; break; } }
             if (v.amp < 0.0001f) { v.s = nullptr; break; }
         }
         v.delay = 0;
@@ -834,10 +885,21 @@ void BetongProcessor::renderVoices (int numSamples)
    #if BETONG_XL
     renderSynthVoices (numSamples);
    #endif
+    for(int p=0;p<kPads;++p){
+        auto& drum=drums[(size_t)p];
+        if(!drum.type && rack[31+5*p]<.5f)continue;
+        auto& dest=laneBufs[(size_t)routes[(size_t)p]];
+        auto* trig=padTriggers.getReadPointer(p);
+        for(int i=0;i<numSamples;++i){
+            if(trig[i]>0)drum.hit(p,trig[i],(float)sr,rack);
+            float y=drum.tick();
+            dest.addSample(0,i,y);dest.addSample(1,i,y);
+        }
+    }
 }
 
 #if BETONG_XL
-void BetongProcessor::startSynthVoice (int pad, int lane, float gain, int offset, float semi, float decayMul, float dark)
+void BetongProcessor::startSynthVoice (int pad, int lane, float gain, int offset, float semi, float decayMul, float dark,const betong::Step* locks)
 {
     xl::SynthVoice* target = nullptr;
     for (auto& v : xlVoices) if (! v.active) { target = &v; break; }
@@ -856,8 +918,21 @@ void BetongProcessor::startSynthVoice (int pad, int lane, float gain, int offset
     if (padDecay < 0.999f) len = juce::jmax (0.0f, len - (1.0f - padDecay) * 0.5f);
     const float kar = juce::jlimit (0.0f, 1.0f, x.kar->load() - dark * 0.3f);
     xlSeed = xlSeed * 1664525u + 1013904223u;
+    float wear=rack[3];
+    semi+=wear*(.043f*std::sin(12.537f*pad)+.03f*(float)std::sin(temperature+pad));
+    len=juce::jlimit(0.f,1.f,len+wear*.018f*std::cos(pad*3.47f));
     target->start ((int) x.eng->load(), (float) sr, prm.pitch->load() + semi, x.ton->load(), kar, len, xlSeed);
-    target->pad = pad; target->lane = lane; target->delay = offset;
+    target->pad = pad; target->lane = lane; target->delay = std::max(0,offset);
+    target->fresh=true;target->releaseAt=0;
+    target->lockEnv=target->lockCoef=target->lockCut=target->lockBoost=1;
+    target->prev=target->load=target->lockTone=0;
+    target->loadK=metal::coeff(21,(float)sr);target->colour=wear;
+    if(locks){
+        constexpr float times[]{0,30,80,180,450}, tones[]{0,400,1200,3000,8000}, boosts[]{1,1.413f,2,4,8};
+        if(locks->decayLock)target->lockCoef=std::exp(-1000.f/((float)sr*times[locks->decayLock]));
+        if(locks->toneLock)target->lockCut=metal::coeff(tones[locks->toneLock],(float)sr);
+        target->lockBoost=boosts[locks->driveLock];
+    }
     target->gain = gain * 0.8f * juce::Decibels::decibelsToGain (prm.vol->load(), -30.0f);   // 0.8: synten i nivå med samplen
     const float pan = prm.pan->load();
     target->gl = std::cos ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.4142f;
@@ -866,7 +941,7 @@ void BetongProcessor::startSynthVoice (int pad, int lane, float gain, int offset
 
 // Sampellägena FAS-WARP, KLONARE och KORN. Samma decay, release, mjuka kanter och mörka spökslag
 // som det klassiska läget; bara var läshuvudet läser skiljer.
-void BetongProcessor::renderModeVoice (Voice& v, float* oL, float* oR, int numSamples)
+void BetongProcessor::renderModeVoice (Voice& v, float* oL, float* oR, int numSamples,int release)
 {
     const float* inL = v.s->data.getReadPointer (0);
     const float* inR = v.s->data.getNumChannels() > 1 ? v.s->data.getReadPointer (1) : inL;
@@ -950,6 +1025,8 @@ void BetongProcessor::renderModeVoice (Voice& v, float* oL, float* oR, int numSa
             v.pos = v.gSrc;
         }
 
+        if(v.dac>=2)v.converter.tick(l,r);
+        if(v.boost>1){l=fastTanh(l*v.boost)/std::sqrt(v.boost);r=fastTanh(r*v.boost)/std::sqrt(v.boost);}
         if (v.dark > 0.0f)
         {
             v.lpL += (l - v.lpL) * v.lpC; v.lpR += (r - v.lpR) * v.lpC;
@@ -966,7 +1043,7 @@ void BetongProcessor::renderModeVoice (Voice& v, float* oL, float* oR, int numSa
         oL[i] += l * g * v.gl;
         oR[i] += r * g * v.gr;
         v.amp *= v.decayCoef;
-        if (v.releasing) { v.fade -= v.fadeStep; if (v.fade <= 0.0f) { v.s = nullptr; break; } }
+        if (v.releasing && i>=release) { v.fade -= v.fadeStep; if (v.fade <= 0.0f) { v.s = nullptr; break; } }
         if (v.amp < 0.0001f) { v.s = nullptr; break; }
     }
 }
@@ -976,16 +1053,39 @@ void BetongProcessor::renderSynthVoices (int numSamples)
     for (auto& v : xlVoices)
     {
         if (! v.active) continue;
+        int release=v.releaseAt;v.releaseAt=std::max(0,v.releaseAt-numSamples);
         if (v.delay >= numSamples) { v.delay -= numSamples; continue; }
+        if(v.fresh){
+            v.fresh=false;
+            auto& trigger=hits.getWritePointer(v.lane)[v.delay];
+            trigger=std::max(trigger,std::min(1.f,v.gain));
+            auto& amount=padTriggers.getWritePointer(v.pad)[v.delay];
+            amount=std::max(amount,v.gain);routes[(size_t)v.pad]=v.lane;
+        }
         auto& out = laneBufs[(size_t) v.lane];
         float* oL = out.getWritePointer (0);
         float* oR = out.getWritePointer (1);
         for (int i = v.delay; i < numSamples; ++i)
         {
-            const float y = v.tick() * v.gain * v.fade;
+            float x=v.tick();
+            v.lockTone+=v.lockCut*(x-v.lockTone);
+            x=v.lockTone;
+            if(v.lockBoost>1)x=fastTanh(x*v.lockBoost)/std::sqrt(v.lockBoost);
+            // The XL VCA sags with recent voice energy. Two evaluations soften fast edges.
+            if(v.colour>0){
+                v.load+=v.loadK*(std::abs(x)-v.load);
+                float drive=(1+1.6f*v.colour)/(1+.65f*v.load);
+                float bias=.09f*v.colour;
+                float y0=fastTanh(.5f*(v.prev+x)*drive+bias);
+                float y1=fastTanh(x*drive+bias);
+                v.prev=x;
+                x+=v.colour*((.5f*(y0+y1)-fastTanh(bias))*.82f-x);
+            }
+            const float y=x*v.gain*v.fade*v.lockEnv;
+            v.lockEnv*=v.lockCoef;
             oL[i] += y * v.gl;
             oR[i] += y * v.gr;
-            if (v.releasing) { v.fade -= v.fadeStep; if (v.fade <= 0.0f) { v.active = false; break; } }
+            if (v.releasing && i>=release) { v.fade -= v.fadeStep; if (v.fade <= 0.0f) { v.active = false; break; } }
             if (! v.active) break;
         }
         v.delay = 0;
@@ -1362,7 +1462,7 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
                     gain *= 1.0f - svaj * 0.35f * h01 (20 + kk);
                     semiHit += (h01 (30) - 0.5f) * svaj * 0.3f;
                 }
-                startVoice (lane.pad, li, gain, offset, true, semiHit, flags, fh.decay, fh.dark);
+                startVoice (lane.pad, li, gain, offset, true, semiHit, flags, fh.decay, fh.dark,&st);
                 if (k == 0)
                 {
                     uiDragMs[(size_t) li].store ((float) fh.shiftMs);
@@ -1370,10 +1470,8 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
                     if (fh.ghost) uiGhost[(size_t) li].fetch_add (1);
                     if (fh.ducked) uiDuck[(size_t) li].fetch_add (1);
                 }
-                laneTriggered[(size_t) li] = true;
                 if (throwHit) throwEnv[(size_t) li] = 1.0f;
                 if (li == 0 && role == motor::Kick && k == 0) kickHitAt = kickHitAt < 0 ? offset : juce::jmin (kickHitAt, offset);
-                laneTrigAmount[(size_t) li] = juce::jmax (laneTrigAmount[(size_t) li], st.accent ? 1.0f : st.ghost ? 0.35f : 0.7f);
             }
             // MIKRO-RATCHET: slaget studsar 2-3 gånger, snabbare och svagare, som en repig nål eller en sen kvintol
             if (fh.stutter > 0 && ! (st.prob < 100 && h01 (77) * 100.0f >= (float) st.prob))
@@ -1389,7 +1487,7 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
                     if (tb < ppqStart || tb >= ppqEnd) continue;
                     const int off = juce::jlimit (0, numSamples - 1, (int) ((tb - ppqStart) * samplesPerBeat));
                     startVoice (lane.pad, li, stepGain (st) * velMul * fh.gain * std::pow (0.55f, (float) b), off, true,
-                                semiF, flags, 0.45f, juce::jmin (1.0f, 0.3f + 0.25f * (float) b));
+                                semiF, flags, 0.45f, juce::jmin (1.0f, 0.3f + 0.25f * (float) b),&st);
                     if (b == 1) uiStut[(size_t) li].fetch_add (1);
                 }
             }
@@ -1653,8 +1751,11 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const int n = juce::jmin (maxBlock, total - done);
        #endif
         for (auto& b : laneBufs) b.clear (0, n);
-        laneTriggered.fill (false);
-        laneTrigAmount.fill (0.0f);
+        if(rack.panic.exchange(false)){
+            for(auto& v:voices)v.s=nullptr;
+            for(auto& v:xlVoices)v.active=false;
+            drums={};delay.clear();rumble.clear();internalPlay.store(false);
+        }
         kickHitAt = -1;
 
         // pads från GUI:t
@@ -1683,8 +1784,6 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             if (juce::isPositiveAndBelow (li, kLanes))
             {
                 // samma bokföring som sekvensern: spårets filter-envelope, pumpen och tape glue reagerar
-                laneTriggered[(size_t) li] = true;
-                laneTrigAmount[(size_t) li] = juce::jmax (laneTrigAmount[(size_t) li], 0.4f + 0.6f * msg.getFloatVelocity());
                 if (li == 0) kickHitAt = kickHitAt < 0 ? off : juce::jmin (kickHitAt, off);
             }
         }
@@ -1724,8 +1823,6 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                         ++rollTicks[(size_t) li];
                         const int pad = audioPattern.lanes[(size_t) li].pad;
                         startVoice (pad, li, g, off, true);
-                        laneTriggered[(size_t) li] = true;
-                        laneTrigAmount[(size_t) li] = juce::jmax (laneTrigAmount[(size_t) li], 0.4f + 0.6f * g);
                         if (li == 0) kickHitAt = kickHitAt < 0 ? off : juce::jmin (kickHitAt, off);
                     }
                 }
@@ -1735,6 +1832,9 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
        #endif
 
         renderVoices (n);
+        auto* impulses=hits.getReadPointer(0);
+        kickHitAt=-1;
+        for(int i=0;i<n;++i)if(impulses[i]>0){kickHitAt=i;break;}
 
         // ---- UTBROTT: korta händelser i takt. Bestäms av fröet och var i loopen vi är
         // (loopar över 4 takter, nytt var 16:e takt), helst mellan slagen så kicken får stå.
@@ -1783,7 +1883,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             const float att = std::exp (-1.0f / (0.003f * (float) sr)); // 3 ms in, så det inte klickar
             for (int i = 0; i < n; ++i)
             {
-                if (i == kickHitAt) pumpRising = true;
+                if (impulses[i]>0) pumpRising = true;
                 if (pumpRising) { pumpEnv = 1.0f - (1.0f - pumpEnv) * att; if (pumpEnv > 0.98f) pumpRising = false; }
                 else pumpEnv *= rel;
                 pumpBuf[(size_t) i] = 1.0f - depthP * pumpEnv;
@@ -1799,7 +1899,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             const float att = std::exp (-1.0f / (0.002f * (float) sr));
             for (int i = 0; i < n; ++i)
             {
-                if (i == kickHitAt) glueRising = true;
+                if (impulses[i]>0) glueRising = true;
                 if (glueRising) { gluePump = 1.0f - (1.0f - gluePump) * att; if (gluePump > 0.98f) glueRising = false; }
                 else gluePump *= rel;
                 glueBuf[(size_t) i] = 1.0f - glue * 0.45f * gluePump;
@@ -1827,11 +1927,6 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 }
            #endif
             const auto& prm = lp[(size_t) li];
-            if (laneTriggered[(size_t) li])
-            {
-                chains[(size_t) li].trigger (laneTrigAmount[(size_t) li]);
-                if (li == 0) rumble.kickHit();
-            }
             LaneChain::Params cp;
             cp.type = (int) prm.type->load();
             cp.cutoff = prm.cut->load();
@@ -1864,6 +1959,11 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 else cp.cutoff = juce::jlimit (30.0f, 18000.0f, cp.cutoff * std::exp2 (o));
                 cp.drive = juce::jmin (1.0f, cp.drive + livDrive[(size_t) li]);
             }
+            cp.hits=hits.getReadPointer(li); cp.model=(int)rack[5];
+            cp.envAmount=juce::jlimit(-1.f,1.f,cp.envAmount+rack[6]);
+            cp.bass=rack[7]; cp.after=rack[8]>.5f;
+            cp.cutoff*=(float)std::exp2(.075*rack[3]*std::sin(temperature+li*13.47));
+            cp.envDecayMs*=1+.08f*rack[3]*std::cos((float)li*4.12f);
             chains[(size_t) li].process (lb, n, cp);
 
             const float vol = prm.vol->load();
@@ -1880,6 +1980,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             const float* r = lb.getReadPointer (1);
             auto* aL = sendA.getWritePointer (0); auto* aR = sendA.getWritePointer (1);
             auto* bM = sendB.getWritePointer (0);
+            float lanePeak=0;
             for (int i = 0; i < n; ++i)
             {
                 const float pg = (ducked ? pumpBuf[(size_t) i] : 1.0f) * (glueOn && li > 0 && laneData.pad > 1 ? glueBuf[(size_t) i] : 1.0f);
@@ -1891,8 +1992,19 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 { outL[i] += L; outR[i] += R; }
                 aL[i] += L * sa; aR[i] += R * sa;
                 bM[i] += 0.5f * (L + R) * sb;
+                lanePeak=std::max(lanePeak,std::max(std::abs(L),std::abs(R)));
+            }
+            rack.velocity[li].store(std::max(lanePeak,rack.velocity[li].load()*std::exp(-8.f*n/(float)sr)));
+            if(busL && colourBus.latency>0){
+                int pos=alignAt;
+                auto* left=align.getWritePointer(li*2);auto* right=align.getWritePointer(li*2+1);
+                for(int i=0;i<n;++i){
+                    std::swap(left[pos],busL[i]);std::swap(right[pos],busR[i]);
+                    if(++pos>=colourBus.latency)pos=0;
+                }
             }
         }
+        if(colourBus.latency)alignAt=(alignAt+n)%colourBus.latency;
         // direktbussen (pads som inte ligger på något spår)
         buffer.addFrom (0, done, laneBufs[kLanes], 0, 0, n);
         buffer.addFrom (1, done, laneBufs[kLanes], 1, 0, n);
@@ -1911,10 +2023,10 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         delay.process (sendA.getReadPointer (0), sendA.getReadPointer (1),
                        delayOut.getWritePointer (0), delayOut.getWritePointer (1), n,
                        (float) (kDelayBeats[dIdx] * beatSec), dFb, pDTone->load(), pDWob->load(),
-                       pDFreeze->load() > 0.5f);
+                       pDFreeze->load() > 0.5f,(int)rack[24],rack[25],rack[26],rack[27],rack[28]);
         // rumble
         rumble.process (sendB.getReadPointer (0), rumbleOut.getWritePointer (0), n,
-                        pRSize->load(), pRDrive->load(), pRCut->load(), pRDuck->load(), beatSec);
+                        pRSize->load(), pRDrive->load(), pRCut->load(), pRDuck->load(), beatSec,impulses,(int)rack[18],rack[19],rack[20],rack[21],rack[22]>.5f);
 
         const float glowM = pGlow->load();
         float dRet = juce::jmin (1.0f, pDRet->load() + glowM * 0.25f);
@@ -1944,7 +2056,6 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const float outGain = juce::Decibels::decibelsToGain (pOut->load());
         // clipper: drive in, men nästan oförändrad nivå för svaga signaler
         const float clipG = 1.0f + clip * clip * 1.6f; // max ca +8 dB in i mättningen: rakar toppar, plattar inte till
-        const float clipNorm = 0.97f; // tak strax under 0 dBFS
 
         // -6 dB headroom på mixbussen innan mastern, så clippern får jobba med marginal
         for (int i = 0; i < n; ++i)
@@ -1953,29 +2064,15 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             outR[i] = (outR[i] + dR[i] * dRet + rm[i] * rRet) * 0.5f;
         }
 
-        // TAPE GLUE: varm, asymmetrisk bandmättnad över hela mixen, toppen rundas av runt 12 kHz
-        if (glueOn)
-        {
-            const float drive = 1.0f + glue * 4.0f, bias = 0.15f * glue;
-            const float norm = 1.0f / std::pow (drive, 0.6f), offs = std::tanh (bias);
-            const float c = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 12000.0f / (float) sr);
-            const float mix = juce::jmin (1.0f, glue * 1.5f);
-            float* ch[2] = { outL, outR };
-            for (int k = 0; k < 2; ++k)
-                for (int i = 0; i < n; ++i)
-                {
-                    const float y = (std::tanh (ch[k][i] * drive + bias) - offs) * norm;
-                    glueLp[k] += (y - glueLp[k]) * c;
-                    ch[k][i] += (glueLp[k] - ch[k][i]) * mix;
-                }
-        }
-
+        if(rack[23]>.5f) for(int i=0;i<n;++i)outL[i]=outR[i]=rm[i]*.5f;
+        sideLp.setCutoff(rack[29],sr);
+        const float slew=(float)(1-std::pow(.92,48000./sr));
         // svep: filterkoefficienter uppdateras var 32:a sampel
         for (int i = 0; i < n; ++i)
         {
-            if ((i & 31) == 0)
+            if ((sweepClock++ & 31u) == 0)
             {
-                sweep += (sweepTarget - sweep) * 0.08f;
+                sweep += (sweepTarget - sweep) * slew;
                 if (sweep < -0.02f)
                 {
                     const float cut = 20000.0f * std::pow (100.0f / 20000.0f, -sweep);
@@ -2041,12 +2138,11 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             if (! want) braking = braking && brakeMix > 0.0f;
         }
        #endif
-        for (int i = 0; i < n; ++i)
-        {
-            outL[i] = (clip > 0.01f ? fastTanh (outL[i] * clipG) * clipNorm : juce::jlimit (-1.0f, 1.0f, outL[i])) * outGain;
-            outR[i] = (clip > 0.01f ? fastTanh (outR[i] * clipG) * clipNorm : juce::jlimit (-1.0f, 1.0f, outR[i])) * outGain;
+        colourBus.process(outL,outR,n,rack,glueOn?glue:0,clip>.01f?clipG:1.f);
+        for(int i=0;i<n;++i){
+            outL[i]=juce::jlimit(-1.f,1.f,outL[i]*outGain);
+            outR[i]=juce::jlimit(-1.f,1.f,outR[i]*outGain);
         }
-
         // FÅNGA: det som spelas går hela tiden in på ett band (20 s)
         if (sequencing)
         {
@@ -2060,7 +2156,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         // NAV: sväng och kick till de andra maskinerna
         if (pNav->load() > 0.5f && navReady.load())
         {
-            auto* st = nav.state();
+            auto* st = bus().state();
             const double cPpq = ppq + (double) done / (sr * beatSec);
             if (kickHitAt >= 0)
             {
@@ -2128,7 +2224,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
 //==============================================================================
 // FÅNGA: de senaste takterna blir ett eget kit. Ljudet sparas som WAV (så det följer med i projektet)
-// i Musik/MASKINHALLEN/BETONG FÅNGAT, läggs på sista paden och hackas ut på padsen.
+// i Musik/MASKINHALLEN/BETONG XL TEST FÅNGAT, läggs på sista paden och hackas ut på padsen.
 int BetongProcessor::fanga (int bars, int chopMode, float sensitivity)
 {
     bars = juce::jlimit (1, 4, bars);
@@ -2148,10 +2244,10 @@ int BetongProcessor::fanga (int bars, int chopMode, float sensitivity)
     const int fade = juce::jmin (want / 8, (int) (0.003 * sr));
     for (int c = 0; c < 2; ++c) { clip.applyGainRamp (c, 0, fade, 0.0f, 1.0f); clip.applyGainRamp (c, want - fade, fade, 1.0f, 0.0f); }
 
-    auto dir = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("MASKINHALLEN").getChildFile (juce::String::fromUTF8 ("BETONG FÅNGAT"));
+    auto dir = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("MASKINHALLEN").getChildFile (juce::String::fromUTF8 ("BETONG XL TEST FÅNGAT"));
     dir.createDirectory();
     const auto name = juce::String::fromUTF8 ("Fångat ") + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H.%M.%S") + " " + juce::String (bars) + (bars == 1 ? " takt" : " takter");
-    auto file = dir.getChildFile (name + ".wav");
+    auto file = dir.getNonexistentChildFile(name,".wav");
     {
         juce::WavAudioFormat wav;
         std::unique_ptr<juce::OutputStream> os (file.createOutputStream().release());
@@ -3206,7 +3302,7 @@ void BetongProcessor::timerCallback()
                                      [now] (auto& g) { return now - g.second > 45000; }),
                      graveyard.end());
     // NAV öppnas här (aldrig i ljudtråden), bara när knappen är på
-    if (pNav->load() > 0.5f && ! nav.isOpen() && ! navTried) { navTried = true; navReady.store (nav.open()); }
+    if (pNav->load() > 0.5f && ! navTried) { navTried = true; bool ok=true; for(int i=0;i<4;++i) ok=groups[(size_t)i].open(i) && ok; navReady.store(ok); }
     if (pNav->load() < 0.5f) navTried = false;
 }
 

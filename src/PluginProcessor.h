@@ -1,5 +1,7 @@
 #pragma once
 #include "Tid.h"
+#include "Lab.h"
+#include "Metal.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <deque>
@@ -57,6 +59,7 @@ public:
 
     //==============================================================================
     juce::AudioProcessorValueTreeState apvts;
+    lab::Rack rack;
     static juce::String laneId (int lane, const char* name) { return "l" + juce::String (lane + 1) + "_" + name; }
     static juce::String padId (int pad, const char* name) { return "p" + juce::String (pad + 1) + "_" + name; }
     void setParam (const juce::String& id, float realValue);
@@ -141,6 +144,8 @@ public:
     juce::Array<juce::File> scanSampleFolders() const;
     static constexpr const char* audioWildcard = "*.wav;*.aif;*.aiff;*.mp3;*.flac;*.ogg";
 
+    juce::StringArray starred() const { return juce::StringArray::fromLines(settings->getValue("xlStars")); }
+    void saveStars(const juce::StringArray& names){settings->setValue("xlStars",names.joinIntoString("\n"));settings->saveIfNeeded();}
     betong::BuiltInLibrary& library() { return *builtIn; }
     juce::AudioFormatManager formats;
 
@@ -192,6 +197,10 @@ private:
     struct Voice
     {
         const betong::Sample* s = nullptr;
+        bool fresh=true;
+        float hit=0,boost=1;
+        int dac=0, releaseAt=0;
+        metal::Converter converter;
         double pos = 0, inc = 1;
         int start = 0, end = 0, delay = 0, lane = 0, pad = 0;
         float gain = 1, gl = 1, gr = 1, amp = 1, decayCoef = 1, fade = 1, fadeStep = 0;
@@ -210,11 +219,11 @@ private:
        #endif
     };
    #if BETONG_XL
-    void renderModeVoice (Voice& v, float* oL, float* oR, int numSamples);
+    void renderModeVoice (Voice& v, float* oL, float* oR, int numSamples,int release);
    #endif
     // flags: 1 = spela baklänges (växlar padens läge), 2 = kort slag (glitch)
     void startVoice (int pad, int lane, float gain, int offset, bool chokeLane, float semi = 0.0f, int flags = 0,
-                     float decayMul = 1.0f, float dark = 0.0f);
+                     float decayMul = 1.0f, float dark = 0.0f,const betong::Step* locks=nullptr);
     // FRIKTION
     struct FricKnobs
     {
@@ -279,8 +288,15 @@ private:
     static constexpr int kBuses = betong::kLanes + 1; // 8 spår + 1 direkt
     std::array<juce::AudioBuffer<float>, kBuses> laneBufs;
     std::array<betong::LaneChain, betong::kLanes> chains;
-    std::array<bool, betong::kLanes> laneTriggered {};
-    std::array<float, betong::kLanes> laneTrigAmount {};
+    unsigned alternation[16]{};
+    metal::Bus colourBus;
+    juce::AudioBuffer<float> align;
+    int alignAt=0;
+    std::array<metal::Drum,betong::kPads> drums;
+    std::array<int,betong::kPads> routes{};
+    juce::AudioBuffer<float> hits, padTriggers;
+    unsigned sweepClock=0;
+    double temperature=0;
     juce::AudioBuffer<float> sendA, sendB, delayOut, rumbleOut;
     betong::DubDelay delay;
     betong::Rumble rumble;
@@ -291,7 +307,8 @@ private:
     juce::int64 livBar = std::numeric_limits<juce::int64>::min();
     juce::int64 ubK16 = std::numeric_limits<juce::int64>::min();
     int ubLeft = 0, ubLen = 1, ubType = 0, ubLane = 1; float ubDepth = 0.0f;
-    mh::Nav nav; bool navTried = false; std::atomic<bool> navReady { false }; double navLastKick = -1.0; float navKickEnv = 0.0f;
+    std::array<mh::Nav,4> groups;
+    mh::Nav& bus() { return groups[(size_t)rack[9]]; } bool navTried = false; std::atomic<bool> navReady { false }; double navLastKick = -1.0; float navKickEnv = 0.0f;
     std::atomic<float>* pLiv = nullptr; std::atomic<float>* pUtbrott = nullptr; std::atomic<float>* pNav = nullptr;
     betong::Svf masterSvf[2];
     betong::OnePole sideLp;
@@ -369,7 +386,7 @@ private:
     std::array<XlParams, betong::kPads> xp {};
     std::array<betong::xl::SynthVoice, 32> xlVoices;
     juce::uint32 xlSeed = 0x51A7u;
-    void startSynthVoice (int pad, int lane, float gain, int offset, float semi, float decayMul, float dark);
+    void startSynthVoice (int pad, int lane, float gain, int offset, float semi, float decayMul, float dark,const betong::Step* locks);
     // PERFORMANCE i ljudtråden
     double loopStart = 0.0, loopAnchor = 0.0; int loopLenActive = 0;
     double rollFreePpq = 0.0;

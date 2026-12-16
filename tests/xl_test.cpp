@@ -15,7 +15,7 @@ static int panel (const char* path, int tab)
     sprak::laddaOm(); sprak::sattEngelska (false);   // svenska fliknamn, så att klicket hittar rätt flik
     BetongProcessor p; p.setRateAndBufferSizeDetails (48000, 512); p.prepareToPlay (48000, 512);
     std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
-    ed->setSize (BetongContent::W, BetongContent::H);
+    ed->setSize (BetongContent::W, BetongContent::H + 40);
     ed->resized();
     static const char* tabs[] = { "FRIKTION", "EFFEKTER", "SPELA", "LEVANDE", "HYBRID", "PERFORMANCE", "TID" };
     if (tab == 6)
@@ -36,6 +36,13 @@ static int panel (const char* path, int tab)
             }
         };
         walk (*ed);
+    }
+    if(tab>=7)for(auto* child:ed->getChildren())if(auto* rp=dynamic_cast<lab::RackPanel*>(child)){
+        for(auto* c:rp->getChildren())if(auto* b=dynamic_cast<TextButton*>(c);b && b->getButtonText().contains("ANALOG")){b->onClick();break;}
+        for(auto* c:rp->getChildren())if(auto* cb=dynamic_cast<ComboBox*>(c); cb && cb->getNumItems()==4){
+            cb->setSelectedId(tab-6,sendNotificationSync);break;
+        }
+        break;
     }
     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
     File f (File::getCurrentWorkingDirectory().getChildFile (path));

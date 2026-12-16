@@ -25,6 +25,7 @@ struct Step
     int8_t semi = 0;       // ton per steg i halvtoner (-24..+24)
     uint8_t prob = 100;    // sannolikhet i procent
     uint8_t ratchet = 1;   // 1..4 upprepningar inom steget
+    uint8_t decayLock=0, toneLock=0, driveLock=0;
     uint8_t cond = 0;      // trig-villkor (se condName), 0 = alltid
 };
 
@@ -245,13 +246,14 @@ inline juce::String laneToString (const Lane& l)
 {
     juce::String acc;
     for (int i = 0; i < l.length; ++i) acc += l.steps[(size_t) i].accent ? "1" : "0";
-    juce::String probs, ghosts, semis, conds;
+    juce::String probs, ghosts, semis, conds, locks;
     for (int i = 0; i < l.length; ++i)
     {
         const auto& st = l.steps[(size_t) i];
         probs += juce::String ((int) st.prob) + ",";
         ghosts += st.ghost ? "1" : "0";
         semis += juce::String ((int) st.semi) + ",";
+        locks << (int)st.decayLock << "," << (int)st.toneLock << "," << (int)st.driveLock << ",";
         conds += juce::String ((int) st.cond) + ",";
     }
     return juce::StringArray { juce::String (l.pad), juce::String (l.length), juce::String (l.rate),
@@ -264,7 +266,7 @@ inline juce::String laneToString (const Lane& l)
                                                    juce::String (l.toneHits), juce::String (l.toneLen), juce::String (l.toneSemi),
                                                    juce::String (l.fillOf) }.joinIntoString (","),
                                conds,
-                               juce::StringArray { juce::String (l.life), juce::String (l.callResp), juce::String (l.crBars) }.joinIntoString (",") }.joinIntoString ("|");
+                               juce::StringArray { juce::String (l.life), juce::String (l.callResp), juce::String (l.crBars) }.joinIntoString (","), locks }.joinIntoString ("|");
 }
 
 inline void laneFromString (Lane& l, const juce::String& s)
@@ -279,6 +281,15 @@ inline void laneFromString (Lane& l, const juce::String& s)
     l.mute = t[6] == "1"; l.solo = t[7] == "1"; l.lock = t[8] == "1";
     setStepsFromString (l, t[9]);
     l.length = juce::jlimit (1, kMaxSteps, t[1].getIntValue());
+    if(t.size()>17){
+        auto locks=juce::StringArray::fromTokens(t[17],",",{});
+        for(int i=0;i<l.length && i*3+2<locks.size();++i){
+            auto& st=l.steps[(size_t)i];
+            st.decayLock=(uint8_t)juce::jlimit(0,4,locks[3*i].getIntValue());
+            st.toneLock=(uint8_t)juce::jlimit(0,4,locks[3*i+1].getIntValue());
+            st.driveLock=(uint8_t)juce::jlimit(0,4,locks[3*i+2].getIntValue());
+        }
+    }
     if (t.size() > 10)
         for (int i = 0; i < t[10].length() && i < kMaxSteps; ++i)
             l.steps[(size_t) i].accent = t[10][i] == '1';

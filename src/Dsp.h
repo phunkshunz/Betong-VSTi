@@ -77,6 +77,8 @@ public:
         for (auto& f : svfA) f.reset();
         for (auto& f : svfB) f.reset();
         env = 0.0f;
+        for(auto& channel:poles)for(auto& x:channel)x=0;
+        count=0;
         holdL = holdR = 0.0f; holdCount = 0.0f;
     }
 
@@ -84,9 +86,14 @@ public:
 
     void trigger (float amount) noexcept { env = juce::jmax (env, amount); }
 
+    float poles[2][4]{};
+    unsigned count=0;
     struct Params
     {
-        int type = LP24;
+        int type = LP24, model=0;
+        bool after=false;
+        float bass=0;
+        const float* hits=nullptr;
         float cutoff = 18000.0f, resonance = 0.1f, drive = 0.0f;
         float envAmount = 0.0f, envDecayMs = 150.0f, crush = 0.0f;
     };
@@ -112,7 +119,9 @@ public:
 
         for (int i = 0; i < n; ++i)
         {
-            if ((i & 15) == 0 && p.type != Off)
+            bool hit=!(i&1) && p.hits && p.hits[i/2]>0;
+            if(hit) trigger(p.hits[i/2]);
+            if (((count++ & 15u) == 0 || hit) && p.type != Off)
             {
                 const float octaves = p.envAmount * env * 6.0f;
                 const float cut = p.cutoff * std::exp2 (octaves);
@@ -123,23 +132,45 @@ public:
             env *= envCoef;
 
             float l = L[i], r = R[i];
-            if (p.drive > 0.001f)
+            if (!p.after && p.drive > 0.001f)
             {
                 l = fastTanh (l * driveGain) * makeUp;
                 r = fastTanh (r * driveGain) * makeUp;
             }
             if (p.type != Off)
             {
-                l = svfA[0].process (l * resIn, mode);
-                r = svfA[1].process (r * resIn, mode);
-                if (p.type == LP24)
+                if(p.model==1 || p.model==2){
+                    auto ladder=[&](float x,int k){
+                        auto& z=poles[k];
+                        float a=std::min(.82f,1-std::exp(-2*svfA[0].g));
+                        float u=fastTanh(x*(1+p.bass*p.resonance)-3.75f*p.resonance*z[3]);
+                        for(auto& state:z){
+                            float shaped=p.model==2 ? fastTanh(1.35f*u+.13f)-fastTanh(.13f) : fastTanh(u);
+                            state+=a*(shaped-state);
+                            u=state;
+                        }
+                        return u;
+                    };
+                    l=ladder(l,0); r=ladder(r,1);
+                } else {
+                if(p.model==3){
+                    l=fastTanh(l*2.4f-.35f*svfA[0].ic1)*.65f;
+                    r=fastTanh(r*2.4f-.35f*svfA[1].ic1)*.65f;
+                }
+                l = svfA[0].process (l * resIn, p.model==4?Svf::BP:mode);
+                r = svfA[1].process (r * resIn, p.model==4?Svf::BP:mode);
+                if (p.type == LP24 && p.model==0)
                 {
                     l = svfB[0].process (l, mode);
                     r = svfB[1].process (r, mode);
                 }
+                }
                 // resonansen får dista, som på en gammal modulärsynt
                 l = fastTanh (l * 1.2f) / 1.2f;
                 r = fastTanh (r * 1.2f) / 1.2f;
+            }
+            if(p.after && p.drive>.001f){
+                l=fastTanh(l*driveGain)*makeUp; r=fastTanh(r*driveGain)*makeUp;
             }
             L[i] = l; R[i] = r;
         }
@@ -192,49 +223,65 @@ public:
         writePos = 0;
         for (auto& f : hp) { f.setCutoff (180.0f, sr); f.z = 0; }
         for (auto& f : lp) { f.setCutoff (3000.0f, sr); f.z = 0; }
-        phase = 0;
+        phase = slow = flutterPhase = drift = 0;
+        smoothedDelay.setCurrentAndTargetValue(.25f);
         smoothedDelay.reset (sr, 0.25);
     }
 
+    void clear(){buf.clear(); envelope=0; for(auto& f:hp)f.z=0; for(auto& f:lp)f.z=0;}
     // delaySec: tid, fb 0..0.98, tone 0..1 (mörk..ljus), wobble 0..1
     void process (const float* inL, const float* inR, float* outL, float* outR, int n,
-                  float delaySec, float fb, float tone, float wobble, bool freeze)
+                  float delaySec, float fb, float tone, float wobble, bool freeze, int style, float flutter,float diffusion,float duck,float spread)
     {
         const int size = buf.getNumSamples();
         auto* bl = buf.getWritePointer (0);
         auto* br = buf.getWritePointer (1);
-        const float lpHz = 800.0f + tone * tone * 7000.0f;
+        const float lpHz = style==3 ? 18000.f : 800.0f + tone * tone * (style==2?3300.f:7000.f);
         const float hpHz = 120.0f + tone * 400.0f;
         for (auto& f : lp) f.setCutoff (lpHz, sr);
         for (auto& f : hp) f.setCutoff (hpHz, sr);
         smoothedDelay.setTargetValue (juce::jlimit (0.01f, 3.5f, delaySec));
         const float inGain = freeze ? 0.0f : 1.0f;
         const float feedback = freeze ? 1.0f : juce::jlimit (0.0f, 0.98f, fb);
+        const float release=std::exp(-9.f/(float)sr);
         const float lfoInc = juce::MathConstants<float>::twoPi * 0.55f / (float) sr;
 
         for (int i = 0; i < n; ++i)
         {
             phase += lfoInc;
             if (phase > juce::MathConstants<float>::twoPi) phase -= juce::MathConstants<float>::twoPi;
-            const float wob = wobble * 0.004f * std::sin (phase) + wobble * 0.0015f * std::sin (phase * 2.7f);
+            auto advance=[&](float& x,float ratio){
+                x+=ratio*lfoInc;
+                if(x>=juce::MathConstants<float>::twoPi)x-=juce::MathConstants<float>::twoPi;
+                return std::sin(x);
+            };
+            float wob=wobble*(.004f*std::sin(phase)+.0015f*advance(slow,2.7f))
+                +flutter*.00038f*advance(flutterPhase,12.37f);
+            if(style==1)wob+=.0012f*advance(drift,.27f);
             const float d = (smoothedDelay.getNextValue() + wob) * (float) sr;
 
-            float rp = (float) writePos - d;
+            auto tap=[&](const float* data,float time){
+            float rp = (float) writePos - juce::jlimit(2.f,(float)size-3,time);
             while (rp < 0) rp += (float) size;
             const int i0 = (int) rp;
             const int i1 = (i0 + 1) % size;
             const float fr = rp - (float) i0;
-            const float dl = bl[i0] + fr * (bl[i1] - bl[i0]);
-            const float dr = br[i0] + fr * (br[i1] - br[i0]);
-
-            outL[i] = dl;
-            outR[i] = dr;
+            float a=data[(i0+size-1)%size], b=data[i0], c=data[i1], e=data[(i1+1)%size];
+            return b+.5f*fr*(c-a+fr*(2*a-5*b+4*c-e+fr*(3*(b-c)+e-a)));
+            };
+            const float dl=tap(bl,d*(1-spread)), dr=tap(br,d*(1+spread));
+            float level=std::max(std::abs(inL[i]),std::abs(inR[i]));
+            envelope=std::max(level,envelope*release);
+            float wet=1/(1+duck*8*envelope);
+            outL[i]=wet*(dl+diffusion*.4f*(tap(bl,d*.773f)-dl));
+            outR[i]=wet*(dr+diffusion*.4f*(tap(br,d*.813f)-dr));
 
             // ping-pong: vänster matar höger och tvärtom
             float fl = freeze ? dr : lp[0].lp (hp[0].hp (dr));
             float frr = freeze ? dl : lp[1].lp (hp[1].hp (dl));
-            fl = fastTanh (fl * feedback * 1.1f) / 1.1f;
-            frr = fastTanh (frr * feedback * 1.1f) / 1.1f;
+            float colour=style==2?2.8f:style==1?1.8f:style==3?.3f:1.1f;
+            fl=fastTanh(fl*feedback*colour)/colour;
+            frr=fastTanh(frr*feedback*colour)/colour;
 
             const float mono = 0.5f * (inL[i] + inR[i]) * inGain;
             bl[writePos] = mono + fl;
@@ -248,7 +295,7 @@ private:
     juce::AudioBuffer<float> buf;
     int writePos = 0;
     OnePole hp[2], lp[2];
-    float phase = 0.0f;
+    float phase=0,slow=0,flutterPhase=0,drift=0,envelope=0;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothedDelay;
 };
 
@@ -261,7 +308,7 @@ public:
     {
         sr = sampleRate;
         reverb.setSampleRate (sr);
-        reverb.reset();
+        reverb.reset(); tuned.reset();
         for (auto& f : lp) f.reset();
         hpf.z = 0;
         hpf.setCutoff (28.0f, sr);
@@ -269,17 +316,20 @@ public:
         duckEnv = 0.0f;
     }
 
+    void clear(){reverb.reset(); tuned.reset(); for(auto& f:lp)f.reset(); hpf.z=0;}
     void kickHit() noexcept { duckEnv = 1.0f; }
 
-    void process (const float* in, float* out, int n, float size, float drive, float cutoff, float duck, double beatSec)
+    void process (const float* in, float* out, int n, float size, float drive, float cutoff, float duck, double beatSec,const float* hits,int room,float hz,float amount,float tail,bool freeze)
     {
         juce::Reverb::Parameters rp;
         rp.roomSize = 0.55f + 0.44f * size;
-        rp.damping = 0.65f;
+        if(room)rp.roomSize=room==1?.92f:room==2?.61f:.985f;
+        rp.damping=room==3?.28f:room==1?.82f:.65f;
+        tuned.setParams(hz,.92f,sr);
         rp.wetLevel = 1.0f;
         rp.dryLevel = 0.0f;
         rp.width = 0.0f;
-        rp.freezeMode = 0.0f;
+        rp.freezeMode = freeze ? 1.f:0.f;
         reverb.setParameters (rp);
 
         auto* t = tmp.getWritePointer (0);
@@ -290,11 +340,13 @@ public:
         const float dg = 1.0f + drive * drive * 30.0f;
         const float makeUp = 1.0f / (0.5f + 0.5f * std::sqrt (dg));
         // ducken återhämtar sig över ungefär ett taktslag
-        const float rec = std::exp (-1.0f / (float) (beatSec * 0.35 * sr));
+        const float rec = std::exp (-1.0f / (float) (beatSec * 0.35 * tail * sr));
 
         for (int i = 0; i < n; ++i)
         {
-            float x = fastTanh (t[i] * 6.0f * dg) * makeUp;
+            if(hits[i]>0)kickHit();
+            float tone=tuned.process(t[i],Svf::BP);
+            float x = fastTanh ((t[i]+amount*.45f*tone) * 6.0f * dg) * makeUp;
             x = lp[0].process (x, Svf::LP);
             x = lp[1].process (x, Svf::LP);
             x = hpf.hp (x);
@@ -306,7 +358,7 @@ public:
 private:
     double sr = 44100.0;
     juce::Reverb reverb;
-    Svf lp[2];
+    Svf lp[2], tuned;
     OnePole hpf;
     juce::AudioBuffer<float> tmp;
     float duckEnv = 0.0f;

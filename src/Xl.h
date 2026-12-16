@@ -114,6 +114,10 @@ constexpr float kTwoPi = 6.28318530718f;
 // En syntröst. Startas av start(), renderas sampel för sampel av tick().
 struct SynthVoice
 {
+    bool fresh=false;
+    int releaseAt=0;
+    float lockEnv=1,lockCoef=1,lockCut=1,lockTone=0,lockBoost=1;
+    float load=0,loadK=0,colour=0,prev=0;
     bool active = false, releasing = false;
     int engine = 0, lane = 0, pad = 0, delay = 0;
     float gain = 1, gl = 1, gr = 1, fade = 1, fadeStep = 0;
@@ -297,7 +301,18 @@ struct SynthVoice
     {
         float y = 0.0f;
         auto osc = [this] (int i, float f) { ph[i] += (double) (f * dt); if (ph[i] >= 1.0) ph[i] -= std::floor (ph[i]); return (float) ph[i]; };
-        auto sq  = [&] (int i, float f) { return osc (i, f) < 0.5f ? 1.0f : -1.0f; };
+        // PolyBLEP: smooth each edge of the free-running metal oscillators.
+        auto sq=[&](int i,float f){
+            float delta=f*dt;
+            float p=osc(i,f);
+            if(delta>=.5f || delta<=0)return 0.f;
+            auto edge=[delta](float x){
+                if(x<delta){x/=delta;return 2*x-x*x-1;}
+                if(x>1-delta){x=(x-1)/delta;return x*x+2*x+1;}
+                return 0.f;
+            };
+            return (p<.5f?1.f:-1.f)+edge(p)-edge(p<.5f?p+.5f:p-.5f);
+        };
 
         switch (engine)
         {

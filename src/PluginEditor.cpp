@@ -475,6 +475,11 @@ void StepGrid::paint (juce::Graphics& g)
                               : juce::String();
             g.setColour (st.ghost ? text : ground);
             g.drawText (mark, r, juce::Justification::centred, false);
+            if(st.decayLock || st.driveLock || st.toneLock){
+                g.setColour(juce::Colours::white);
+                for(int j=0;j<3;++j)if(j==0?st.decayLock:j==1?st.toneLock:st.driveLock)
+                    g.fillRect(r.getX()+2+4*j,r.getBottom()-5,3.f,3.f);
+            }
             if (st.semi != 0 && (st.ratchet > 1 || st.prob < 100))
             {
                 g.setColour (sodium);
@@ -622,6 +627,15 @@ void StepGrid::showStepMenu (int s)
         cond.addItem (300 + c, utf8 (condName (c)) + utf8 (help[c]));
     }
     m.addSubMenu (utf8 ("Villkor"), cond);
+    auto step=proc.getPattern().lanes[(size_t)lane].steps[(size_t)s];
+    auto locks=[&](int base,const char* name,int current,juce::StringArray values){
+        juce::PopupMenu sub;
+        for(int i=0;i<5;++i)sub.addItem(base+i,values[i],true,current==i);
+        m.addSubMenu(utf8(name),sub);
+    };
+    locks(400,"Lås decay",step.decayLock,{"Av","30 ms","80 ms","180 ms","450 ms"});
+    locks(410,"Lås tonfilter",step.toneLock,{"Av","400 Hz","1200 Hz","3000 Hz","8000 Hz"});
+    locks(420,"Lås drive",step.driveLock,{"Av","+3 dB","+6 dB","+12 dB","+18 dB"});
     m.addSeparator();
     m.addItem (3, utf8 ("Töm spåret"));
     m.addItem (4, utf8 ("Fyll varje steg"));
@@ -637,7 +651,13 @@ void StepGrid::showStepMenu (int s)
             else if (r == 22) { st.on = true; st.accent = false; st.ghost = false; }
             else if (r == 23) { st.on = true; st.accent = false; st.ghost = true; }
             else if (r >= 300 && r < 300 + kNumConds) { st.on = true; st.cond = (uint8_t) (r - 300); }
-            else if (r >= 176) { st.on = true; st.semi = (int8_t) (r - 200 - 24); }
+            else if(r>=400 && r<=424){
+                st.on=true;
+                if(r<410)st.decayLock=(uint8_t)(r-400);
+                else if(r<420)st.toneLock=(uint8_t)(r-410);
+                else st.driveLock=(uint8_t)(r-420);
+            }
+            else if (r >= 212 && r<=236) { st.on = true; st.semi = (int8_t) (r - 200 - 24); }
             else if (r == 3) for (auto& x : l.steps) x = Step {};
             else if (r == 4) for (int i = 0; i < l.length; ++i) l.steps[(size_t) i].on = true;
             else if (r > 100 && r <= 200) { st.on = true; st.prob = (uint8_t) (r - 100); }
@@ -3023,6 +3043,7 @@ BetongEditor::BetongEditor (BetongProcessor& p) : AudioProcessorEditor (&p), pro
         juce::MessageManager::callAsync ([self] { if (self != nullptr) self->byggPanel(); });
     };
     addAndMakeVisible (sprakKnapp);
+    addAndMakeVisible(rackPanel);
    #if BETONG_XL
     addChildComponent (licensRuta);
     licensRuta.setVisible (! licens::upplast().load());
@@ -3030,11 +3051,11 @@ BetongEditor::BetongEditor (BetongProcessor& p) : AudioProcessorEditor (&p), pro
     // passa skärmen: gamla 13-tumsskärmar får en mindre start-storlek
     float scale = 1.0f;
     if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
-        scale = juce::jlimit (0.6f, 1.0f, (float) (d->userArea.getHeight() - 140) / (float) BetongContent::H);
+        scale = juce::jlimit (0.6f, 1.0f, (float) (d->userArea.getHeight() - 140) / (float) (BetongContent::H+40));
     setResizable (true, true);
-    setResizeLimits (BetongContent::W / 2, BetongContent::H / 2, BetongContent::W * 3 / 2, BetongContent::H * 3 / 2);
-    getConstrainer()->setFixedAspectRatio ((double) BetongContent::W / BetongContent::H);
-    setSize (juce::roundToInt (BetongContent::W * scale), juce::roundToInt (BetongContent::H * scale));
+    setResizeLimits (BetongContent::W / 2, (BetongContent::H+40) / 2, BetongContent::W * 3 / 2, (BetongContent::H+40) * 3 / 2);
+    getConstrainer()->setFixedAspectRatio ((double) BetongContent::W / (BetongContent::H+40));
+    setSize (juce::roundToInt (BetongContent::W * scale), juce::roundToInt ((BetongContent::H+40) * scale));
 }
 
 BetongEditor::~BetongEditor() = default;
@@ -3047,6 +3068,7 @@ void BetongEditor::byggPanel()
     addAndMakeVisible (*content);
     sprakKnapp.toFront (false);
     sprakKnapp.repaint();
+    rackPanel.toFront(false);
    #if BETONG_XL
     licensRuta.texter();
     licensRuta.toFront (false);
@@ -3060,11 +3082,13 @@ void BetongEditor::resized()
     if (content != nullptr)
     {
         content->setTransform (juce::AffineTransform::scale (scale));
-        content->setBounds (0, 0, BetongContent::W, BetongContent::H);
+        content->setBounds (0, 40, BetongContent::W, BetongContent::H);
     }
     // SV | EN uppe i högra hörnet av huvudet, i samma skala som panelen
     sprakKnapp.setTransform (juce::AffineTransform::scale (scale));
-    sprakKnapp.setBounds (BetongContent::W - 16 - 4 - 38, 16 + 4, 38, 14);
+    sprakKnapp.setBounds (BetongContent::W - 16 - 4 - 38, 56 + 4, 38, 14);
+    rackPanel.setTransform(juce::AffineTransform::scale(scale));
+    rackPanel.setBounds(0,0,1100,rackPanel.height(754));
    #if BETONG_XL
     licensRuta.setBounds (getLocalBounds());
     licensRuta.toFront (false);

@@ -33,7 +33,7 @@ FetchContent_MakeAvailable(JUCE)
 # tools/check_machines.py kontrollerar allt detta, och körs av bygget.
 set(BETONG_MACHINES
     "Betong|BETONG|Btng|com.phunkshunz.betong|techno-sampler|TECHNO SAMPLER|Grund 130"
-    "BetongXL|BETONG XL|Btxl|com.phunkshunz.betongxl|hybrid sampler|HYBRID SAMPLER|Grund 130")
+    "BetongXL|BETONG XL TEST|BxTq|com.phunkshunz.betongxl.inteltest|hybrid sampler|HYBRID SAMPLER|Grund 130")
 
 if(APPLE)
     set(BETONG_PLUGIN_FORMATS VST3 AU Standalone)
