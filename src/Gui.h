@@ -5,26 +5,25 @@
 #include "Identity.h"
 #include "Sprak.h"
 
-// Utseende: fuktig betong, natriumorange och kall cyan.
+// KUGGE: varm emalj, tegelröd accent och gröna indikatorer.
 namespace BetongColours
 {
-const juce::Colour ground   { 0xff121314 };
-const juce::Colour panel    { 0xff1a1c1e };
-const juce::Colour raised   { 0xff232527 };
-const juce::Colour line     { 0xff2c2f32 };
-const juce::Colour line2    { 0xff34383b };
-const juce::Colour text     { 0xffd9d6cf };
-const juce::Colour muted    { 0xff8b8e91 };
-// accentfärgen: natriumorange i BETONG, glödande smidesrött i SMIDET
-const juce::Colour sodium   { betong::kIsSmidet ? 0xffff4a1c : 0xffff8a1f };
-const juce::Colour sodiumDk { betong::kIsSmidet ? 0xffb8321a : 0xffc96a16 };
-const juce::Colour cold     { 0xff4fd1e0 };
-const juce::Colour coldDk   { 0xff2ea7b5 };
-const juce::Colour concrete { 0xffb9b6ae };
+const juce::Colour ground   { 0xffb9b5a8 };
+const juce::Colour panel    { 0xffd7d2c4 };
+const juce::Colour raised   { 0xffb7b2a5 };
+const juce::Colour line     { 0xffa19b8d };
+const juce::Colour line2    { 0xff5d5a50 };
+const juce::Colour text     { 0xff292a25 };
+const juce::Colour muted    { 0xff68685f };
+const juce::Colour sodium   { 0xffc65332 };
+const juce::Colour sodiumDk { 0xff99402b };
+const juce::Colour cold     { 0xff668b70 };
+const juce::Colour coldDk   { 0xff47644f };
+const juce::Colour concrete { 0xff444943 };
 
 inline juce::Colour lane (int i)
 {
-    static const juce::Colour c[] = { sodium, sodiumDk, concrete, cold, coldDk, concrete.darker (0.3f), juce::Colour (0xffffb066), juce::Colour (0xff9be7f0) };
+    static const juce::Colour c[] = { sodium, coldDk, concrete, sodiumDk, cold, text, juce::Colour (0xff985b32), juce::Colour (0xff445c62) };
     return c[(size_t) juce::jlimit (0, 7, i)];
 }
 } // namespace BetongColours
@@ -42,7 +41,7 @@ public:
         setColour (juce::TextButton::buttonColourId, raised);
         setColour (juce::TextButton::buttonOnColourId, sodium);
         setColour (juce::TextButton::textColourOffId, text);
-        setColour (juce::TextButton::textColourOnId, ground);
+        setColour (juce::TextButton::textColourOnId, juce::Colours::white);
         setColour (juce::ComboBox::backgroundColourId, raised);
         setColour (juce::ComboBox::textColourId, text);
         setColour (juce::ComboBox::outlineColourId, line2);
@@ -50,7 +49,7 @@ public:
         setColour (juce::PopupMenu::backgroundColourId, panel);
         setColour (juce::PopupMenu::textColourId, text);
         setColour (juce::PopupMenu::highlightedBackgroundColourId, sodium);
-        setColour (juce::PopupMenu::highlightedTextColourId, ground);
+        setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
         setColour (juce::PopupMenu::headerTextColourId, muted);
         setColour (juce::Slider::rotarySliderFillColourId, sodium);
         setColour (juce::Slider::textBoxTextColourId, text);
@@ -98,7 +97,7 @@ public:
         juce::Path ptr;
         const float pl = body.getWidth() * 0.32f;
         ptr.addRoundedRectangle (-1.5f, -body.getHeight() * 0.5f + 3.0f, 3.0f, pl, 1.5f);
-        g.setColour (juce::Colour (0xfff2efe8));
+        g.setColour (text);
         g.fillPath (ptr, juce::AffineTransform::rotation (angle).translated (body.getCentreX(), body.getCentreY()));
     }
 
@@ -110,9 +109,9 @@ public:
         if (down) c = c.brighter (0.15f);
         else if (over) c = c.brighter (0.06f);
         g.setColour (c);
-        g.fillRoundedRectangle (r, 4.0f);
+        g.fillRoundedRectangle (r, 2.0f);
         g.setColour (b.getToggleState() ? c : (over ? sodium.withAlpha (0.6f) : line2));
-        g.drawRoundedRectangle (r, 4.0f, 1.0f);
+        g.drawRoundedRectangle (r, 2.0f, 1.0f);
     }
 
     juce::Font getTextButtonFont (juce::TextButton&, int h) override { return juce::FontOptions (juce::jmin (13.0f, h * 0.5f), juce::Font::bold); }
@@ -199,14 +198,14 @@ public:
     juce::String prefix;
 };
 
-// Rubrik + mörk ruta, återanvänds för alla paneler.
+// Rubrik + emaljpanel, återanvänds för alla paneler.
 inline void drawPanel (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title, const juce::String& sub = {})
 {
     using namespace BetongColours;
     g.setColour (panel);
-    g.fillRoundedRectangle (r.toFloat(), 6.0f);
+    g.fillRoundedRectangle (r.toFloat(), 2.0f);
     g.setColour (line);
-    g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 6.0f, 1.0f);
+    g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 2.0f, 1.0f);
     if (title.isNotEmpty())
     {
         auto t = r.reduced (12, 8).removeFromTop (16);
