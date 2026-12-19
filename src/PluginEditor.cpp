@@ -104,7 +104,7 @@ void WaveView::paint (juce::Graphics& g)
     for (int c = 0; c < (int) peaks.size(); ++c)
     {
         const bool inSlice = c >= (int) x0 && c <= (int) x1;
-        g.setColour (inSlice ? sodium : juce::Colour (0xff756d5d));
+        g.setColour (inSlice ? sodium : juce::Colour (0xff9b9486));
         const auto [lo, hi] = peaks[(size_t) c];
         g.fillRect ((float) c, mid - hi * scale, 1.0f, juce::jmax (1.0f, (hi - lo) * scale));
     }
@@ -201,9 +201,9 @@ void PadGrid::paint (juce::Graphics& g)
         auto r = padBounds (i).toFloat();
         int laneIdx = -1;
         for (int l = 0; l < kLanes; ++l) if (pat.lanes[(size_t) l].pad == i) { laneIdx = l; break; }
-        const auto col = laneIdx >= 0 ? BetongColours::lane (laneIdx) : juce::Colour (0xff756d5d);
+        const auto col = laneIdx >= 0 ? BetongColours::lane (laneIdx) : juce::Colour (0xff9b9486);
 
-        tele::metal(g, r, raised.interpolatedWith (col, flash[(size_t) i] * 0.55f), 4.0f);
+        tele::metal(g, r, tema::paperHi.interpolatedWith (col, flash[(size_t) i] * 0.55f), 4.0f);
         g.setColour (i == proc.selectedPad ? sodium : line2);
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, i == proc.selectedPad ? 2.0f : 1.0f);
 
@@ -453,7 +453,7 @@ void StepGrid::paint (juce::Graphics& g)
         }
         const bool beat = (i % 4) == 0;
         const float alpha = st.ghost ? 0.38f : (st.prob < 100 ? 0.45f + st.prob * 0.004f : 1.0f);
-        g.setColour (st.on ? col.withAlpha (alpha) : (beat ? juce::Colour (0xff25231e) : raised));
+        g.setColour (st.on ? col.withAlpha (alpha) : (beat ? tema::paperLo : tema::paperHi));
         g.fillRoundedRectangle (r, 3.0f);
         g.setColour (st.on ? juce::Colours::white.withAlpha(0.35f) : juce::Colours::black.withAlpha(0.45f));
         g.drawHorizontalLine(int(r.getY()+1),r.getX()+2,r.getRight()-2);
@@ -1494,7 +1494,7 @@ void RingView::paint (juce::Graphics& g)
             }
             else
             {
-                g.setColour (juce::Colour (0xff524e42));
+                g.setColour (juce::Colour (0xff9b9486));
                 g.fillEllipse (juce::Rectangle<float> (dot * 0.7f, dot * 0.7f).withCentre (p));
             }
             if (running && i == cur)
@@ -1519,7 +1519,7 @@ void RingView::paint (juce::Graphics& g)
         }
         auto badge = [&] (juce::Rectangle<int> b, const juce::String& t, bool active, juce::Colour onCol)
         {
-            g.setColour (active ? onCol : juce::Colour (0xff25231e));
+            g.setColour (active ? onCol : tema::paperLo);
             g.fillRoundedRectangle (b.toFloat(), 3.0f);
             g.setColour (active ? juce::Colours::white : muted);
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
@@ -1734,7 +1734,7 @@ BetongContent::BetongContent (BetongProcessor& p)
             { &kInterlock, "interlock", "INTERLOCK", cold, "Spåren lyssnar på varandra: clap/rim före perc före hats. Upp till 50 %: krockande slag duckas i volym och svans. Över 50 %: det svagare slaget flyttas 1/32 eller 1/64 bakåt som ett spökslag, så trummorna svarar varandra." },
             { &kMRatchet, "mratchet", "MIKRO-RATCHET", cold, "Chans att ett slag studsar 2-3 gånger, snabbare och svagare, som en repig nål eller en sen kvintol. Aldrig på taktslagen." },
             { &kVDecay, "vdecay", "VEL → DECAY", concrete, "Spökslag och sena slag blir kortare och mörkare, accenter öppnar sin svans." },
-            { &kGlue, "tapeglue", "TAPE GLUE", juce::Colour (0xffffb066), "Kicken trycker ner svansarna från resten (pump) och allt går genom en varm, asymmetrisk bandmättnad. Maskinen andas i baktakt." },
+            { &kGlue, "tapeglue", "TAPE GLUE", juce::Colour (0xffc98216), "Kicken trycker ner svansarna från resten (pump) och allt går genom en varm, asymmetrisk bandmättnad. Maskinen andas i baktakt." },
         };
         for (auto& k : kd)
         {
@@ -1908,7 +1908,7 @@ BetongContent::BetongContent (BetongProcessor& p)
     motorAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "mOn", motorButton);
     motorButton.setButtonText (utf8 ("LÅT DEN LEVA"));
     motorButton.setColour (juce::TextButton::buttonOnColourId, sodium);
-    motorButton.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff141414));
+    motorButton.setColour (juce::TextButton::textColourOnId, tema::paperHi);
     motorButton.setColour (juce::TextButton::textColourOffId, sodium);
     motorButton.setTooltip (utf8 ("LÅT DEN LEVA: motorn tar över. Spår kommer och går, fills, filter och dub-kast, och beatet utvecklas av sig självt. Ditt mönster ändras aldrig."));
     motorButton.onClick = [this] { if (motorButton.getToggleState()) setSidePage (PageMotor); };
@@ -1978,7 +1978,7 @@ BetongContent::BetongContent (BetongProcessor& p)
         // SMIDET: ringarna är maskinen. Inget vågformsfönster, inga pads; spåret redigeras i smedjepanelen.
         kHammer.attach (s, "hammer", "HAMMARE");
         kGlow.attach (s, "glow", utf8 ("GLÖD"));
-        kGlow.setAccent (juce::Colour (0xffffb347));
+        kGlow.setAccent (juce::Colour (0xffc98216));
         kHammer.slider.setTooltip (utf8 ("Hammare: tätare, hårdare och fler skurar på en gång"));
         kGlow.slider.setTooltip (utf8 ("Glöd: resonans, drive och mer rumble"));
         soundButton.setTooltip (utf8 ("Välj ljud för det valda spåret"));

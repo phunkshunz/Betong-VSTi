@@ -6,26 +6,26 @@
 #include "Identity.h"
 #include "Sprak.h"
 
-// Utseende: Maskinhallen · emalj och mässing.
+// Utseende: MASKINHALLEN-temat (Tele.h) — krämvita paneler, kolgrå tryck och BETONGs stålblå signalfärg.
 namespace BetongColours
 {
-const juce::Colour ground   { 0xff201f1b };
-const juce::Colour panel    { 0xff45463e };
-const juce::Colour raised   { 0xff36352e };
-const juce::Colour line     { 0xff706852 };
-const juce::Colour line2    { 0xffa99471 };
-const juce::Colour text     { 0xfff8eed2 };
-const juce::Colour muted    { 0xffe3d6ba };
+const juce::Colour ground   = tema::chassis;
+const juce::Colour panel    = tema::paper;
+const juce::Colour raised   = tema::knob;
+const juce::Colour line     { 0xffcfc6b5 };
+const juce::Colour line2    { 0xff9b9486 };
+const juce::Colour text     = tema::ink;
+const juce::Colour muted    = tema::inkSoft;
 // accentfärgen: natriumorange i BETONG, glödande smidesrött i SMIDET
-const juce::Colour sodium   { betong::kIsSmidet ? 0xffff4a1c : 0xffefba68 };
-const juce::Colour sodiumDk { betong::kIsSmidet ? 0xffb8321a : 0xffc18c54 };
-const juce::Colour cold     { 0xffd9c79d };
-const juce::Colour coldDk   { 0xffbfa67b };
-const juce::Colour concrete { 0xffb9b6ae };
+const juce::Colour sodium   = tema::accent;
+const juce::Colour sodiumDk = tema::accentDk;
+const juce::Colour cold     { 0xff3c6e9e };
+const juce::Colour coldDk   { 0xff2d5479 };
+const juce::Colour concrete { 0xffb89b3a };
 
 inline juce::Colour lane (int i)
 {
-    static const juce::Colour c[] = { sodium, sodiumDk, concrete, cold, coldDk, concrete.darker (0.3f), juce::Colour (0xffdd9772), juce::Colour (0xff9ecfb7) };
+    static const juce::Colour c[] = { sodium, sodiumDk, concrete, cold, coldDk, concrete.darker (0.3f), juce::Colour (0xffc0704a), juce::Colour (0xff3f8f7a) };
     return c[(size_t) juce::jlimit (0, 7, i)];
 }
 } // namespace BetongColours
@@ -42,20 +42,21 @@ public:
         setColour (juce::ResizableWindow::backgroundColourId, ground);
         setColour (juce::TextButton::buttonColourId, raised);
         setColour (juce::TextButton::buttonOnColourId, sodium);
-        setColour (juce::TextButton::textColourOffId, text);
-        setColour (juce::TextButton::textColourOnId, ground);
+        setColour (juce::TextButton::textColourOffId, tema::screenInk);
+        setColour (juce::TextButton::textColourOnId, tema::paperHi);
         setColour (juce::ComboBox::backgroundColourId, raised);
-        setColour (juce::ComboBox::textColourId, text);
+        setColour (juce::ComboBox::textColourId, tema::ink);
         setColour (juce::ComboBox::outlineColourId, line2);
         setColour (juce::ComboBox::arrowColourId, sodium);
         setColour (juce::PopupMenu::backgroundColourId, panel);
         setColour (juce::PopupMenu::textColourId, text);
         setColour (juce::PopupMenu::highlightedBackgroundColourId, sodium);
-        setColour (juce::PopupMenu::highlightedTextColourId, ground);
+        setColour (juce::PopupMenu::highlightedTextColourId, tema::paperHi);
         setColour (juce::PopupMenu::headerTextColourId, muted);
         setColour (juce::Slider::rotarySliderFillColourId, sodium);
         setColour (juce::Slider::textBoxTextColourId, text);
-        setColour (juce::Slider::textBoxBackgroundColourId, raised);
+        setColour (juce::Slider::textBoxBackgroundColourId, tema::paperHi);
+        setColour (juce::Slider::backgroundColourId, line);
         setColour (juce::Slider::textBoxOutlineColourId, line2);
         setColour (juce::Label::textColourId, text);
         setColour (juce::ListBox::backgroundColourId, panel);
@@ -68,7 +69,7 @@ public:
                            float startAngle, float endAngle, juce::Slider& s) override
     {
         tele::dial(g,x+w*.5f,y+h*.5f,juce::jmin(w,h)*.47f,startAngle+pos*(endAngle-startAngle),startAngle,endAngle,
-                   juce::Colour(!s.isEnabled()?0xff928776:s.isMouseOverOrDragging()?0xffefba68:0xffdfc698));
+                   !s.isEnabled()?BetongColours::line2:s.isMouseOverOrDragging()?s.findColour(juce::Slider::rotarySliderFillColourId).brighter(.25f):s.findColour(juce::Slider::rotarySliderFillColourId));
     }
 
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over, bool down) override
@@ -79,11 +80,11 @@ public:
         if (down) c = c.brighter (0.15f);
         else if (over) c = c.brighter (0.06f);
         tele::metal(g,r,c);
-        g.setColour (b.getToggleState() ? c : (over ? sodium.withAlpha (0.6f) : line2));
+        g.setColour (b.getToggleState() ? c.darker (0.3f) : (over ? sodium : juce::Colours::black.withAlpha (0.6f)));
         g.drawRoundedRectangle (r, 4.0f, 1.0f);
     }
 
-    juce::Font getTextButtonFont (juce::TextButton&, int h) override { return juce::FontOptions (juce::jmin (13.0f, h * 0.5f), juce::Font::bold); }
+    juce::Font getTextButtonFont (juce::TextButton&, int h) override { return juce::FontOptions (juce::jmin (14.0f, h * 0.56f), juce::Font::bold); }
     juce::Font getComboBoxFont (juce::ComboBox&) override { return juce::FontOptions (13.0f, juce::Font::bold); }
     juce::Font getPopupMenuFont() override { return juce::FontOptions (14.0f); }
 
@@ -91,12 +92,19 @@ public:
     {
         using namespace BetongColours;
         auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
-        tele::metal(g,r,ground,4.0f);
+        tele::metal(g,r,tema::paperHi,4.0f);
         g.setColour (box.hasKeyboardFocus (true) ? sodium : line2); g.drawRoundedRectangle (r, 4.0f, 1.0f);
         juce::Path arrow;
         const float ax = (float) w - 14.0f, ay = (float) h * 0.5f;
         arrow.addTriangle (ax - 4, ay - 2, ax + 4, ay - 2, ax, ay + 3);
         g.setColour (sodium); g.fillPath (arrow);
+    }
+
+    void drawComboBoxTextWhenNothingSelected (juce::Graphics& g, juce::ComboBox& box, juce::Label& label) override
+    {
+        g.setColour (tema::ink.withAlpha (0.8f));
+        g.setFont (getComboBoxFont (box));
+        g.drawFittedText (box.getTextWhenNothingSelected(), label.getBounds().reduced (2, 1), juce::Justification::centredLeft, 1, 1.0f);
     }
 
     void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
@@ -136,16 +144,16 @@ public:
     {
         using namespace BetongColours;
         auto r = getLocalBounds();
-        auto bottom = r.removeFromBottom (26);
+        auto bottom = r.removeFromBottom (28);
         g.setColour (muted);
-        g.setFont (juce::FontOptions (9.5f));
-        g.drawText (sprak::tr (name), bottom.removeFromTop (12), juce::Justification::centred, true);
-        g.setColour (text);
         g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        g.drawText (sprak::tr (name), bottom.removeFromTop (13), juce::Justification::centred, true);
+        g.setColour (text);
+        g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
         g.drawText (slider.getTextFromValue (slider.getValue()), bottom, juce::Justification::centred, true);
     }
 
-    void resized() override { slider.setBounds (getLocalBounds().withTrimmedBottom (26)); }
+    void resized() override { slider.setBounds (getLocalBounds().withTrimmedBottom (28)); }
 
     juce::Slider slider;
 
@@ -176,7 +184,7 @@ inline void drawPanel (juce::Graphics& g, juce::Rectangle<int> r, const juce::St
     {
         auto t = r.reduced (17, 8).removeFromTop (16);
         g.setColour (text);
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (14.5f, juce::Font::bold));
         g.drawText (sprak::tr (title), t, juce::Justification::centredLeft, true);
         if (sub.isNotEmpty())
         {
