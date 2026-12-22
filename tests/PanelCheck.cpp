@@ -3,7 +3,7 @@
 #include <iostream>
 #include <set>
 using namespace juce;using namespace betong;
-struct BetongTestAccess { static void unlock(BetongProcessor& p){p.xlUnlocked.store(true);} static bool unchokedPad(BetongProcessor& p,int pad){for(auto& v:p.voices)if(v.s&&v.pad==pad&&!v.releasing)return true;return false;} };
+struct BetongTestAccess { static void unlock(BetongProcessor& p){p.xlUnlocked.store(true);} static void legacyAliasRoundTrip(BetongProcessor& p){auto tree=p.buildState();for(auto pad:tree.getChildWithName("PADS")){pad.removeProperty("alias",nullptr);for(auto layer:pad)layer.removeProperty("alias",nullptr);}p.restoreState(tree);} static bool unchokedPad(BetongProcessor& p,int pad){for(auto& v:p.voices)if(v.s&&v.pad==pad&&!v.releasing)return true;return false;} };
 #define REQUIRE(x) do{if(!(x)){std::cerr<<"CHECK FAILED line "<<__LINE__<<": "<<#x<<std::endl;return 1;}}while(false)
 static Component* byID(Component& c,const String& id){if(c.getComponentID()==id)return &c;for(auto* child:c.getChildren())if(auto* f=byID(*child,id))return f;return nullptr;}
 static bool clean(Component& c){if(!c.isVisible())return true;String x;if(auto* b=dynamic_cast<Button*>(&c))x=b->getButtonText();if(auto* b=dynamic_cast<ComboBox*>(&c))x=b->getText();if(auto* l=dynamic_cast<Label*>(&c))x=l->getText();if(x.containsChar(0x00c3)||x.containsChar(0x00c2)||x.containsChar(0x00e2)||x.containsChar(0xfffd))return false;for(auto* child:c.getChildren())if(!clean(*child))return false;return true;}
@@ -149,8 +149,39 @@ static int factoryProof(){
   }
   return 0;
 }
+static int aliasProof(){
+ BetongProcessor p;if constexpr(kIsXL)BetongTestAccess::unlock(p);
+ int tunnel=-1;
+ for(int kit=0;kit<kNumKits;++kit){
+   p.applyKit(kit);std::set<std::string> seen;
+   for(int pad=0;pad<kPads;++pad){auto info=p.getPad(pad);REQUIRE(info.sample&&info.alias.isNotEmpty()&&seen.insert(info.alias.toStdString()).second);if(pad<16)REQUIRE(info.sample->source=="builtin:"+String(kKits[kit].pads[pad]));}
+   if(String::fromUTF8(kKits[kit].name)=="Low Tunnel")tunnel=kit;
+ }
+ REQUIRE(tunnel>=0);p.applyKit(tunnel);
+ const auto before=p.getPad(0);REQUIRE(before.displayName()=="TUNNEL KICK 01"&&p.getPad(1).displayName()=="TUNNEL KICK 02");
+ REQUIRE(p.getPad(2).displayName()=="TUNNEL CLOSED HAT 01");
+ if constexpr(kIsXL)REQUIRE(p.getPad(16).displayName()=="TUNNEL KICK 03");
+ auto source=before.sample->source;p.setPadRange(0,3,before.end-1);REQUIRE(p.getPad(0).alias==before.alias&&p.getPad(0).sample->source==source);
+ MemoryBlock state;p.getStateInformation(state);p.setStateInformation(state.getData(),(int)state.getSize());REQUIRE(p.getPad(0).alias==before.alias&&p.getPad(0).sample->source==source);
+ auto code=p.betongKod();p.laddaKod(code);REQUIRE(p.getPad(0).alias==before.alias&&p.getPad(0).sample->source==source);
+ const auto root=File::getSpecialLocation(File::tempDirectory).getNonexistentChildFile("BETONG-alias",".betongbank");
+ struct Cleanup{File path;~Cleanup(){path.deleteRecursively();}} cleanup{root};
+ REQUIRE(p.exportBank(root).wasOk()&&p.importBank(root).wasOk()&&p.getPad(0).alias==before.alias&&p.getPad(0).sample->source==source);
+ BetongTestAccess::legacyAliasRoundTrip(p);REQUIRE(p.getPad(0).alias.isEmpty()&&p.getPad(0).displayName()==p.getPad(0).sample->name&&p.getPad(0).sample->source==source);
+ p.applyKit(tunnel);auto replacement=p.library().get("KRG01_Core_Dry");REQUIRE(replacement&&replacement->source!=source);p.setPad(0,replacement);REQUIRE(p.getPad(0).alias.isEmpty()&&p.getPad(0).sample==replacement);
+ if constexpr(kIsXL){
+   p.editLane(0,[](Lane& l){l.pad=0;l.lock=true;});REQUIRE(!p.isPadLocked(0)&&p.getPattern().lanes[0].lock);
+   p.setPad(0,p.library().get("K22_Grund_Techno_F"));p.setSamplePool(0);p.randomKit();
+   REQUIRE(p.getPattern().lanes[0].lock&&p.getPad(0).sample->source.startsWith("builtin:KRG")&&!p.isPadLocked(0));
+   p.togglePadLock(0);auto held=p.getPad(0).sample;p.randomKit();REQUIRE(p.isPadLocked(0)&&p.getPad(0).sample==held);
+   p.editLane(0,[](Lane& l){l.lock=false;});REQUIRE(p.isPadLocked(0)&&!p.getPattern().lanes[0].lock);
+   p.togglePadLock(0);REQUIRE(!p.isPadLocked(0));
+ }
+ std::cout<<"Factory aliases unique in every kit; source IDs unchanged; new, state, compact code, portable bank, legacy recall and replacing individual sample verified; XL guards independent."<<std::endl;
+ return 0;
+}
 int main(){
- ScopedJuceInitialiser_GUI gui;REQUIRE(oversamplingProof()==0);REQUIRE(hybridLoopProof()==0);REQUIRE(factoryProof()==0);BetongProcessor p;REQUIRE(p.getBusCount(false)==(kIsXL?17:1));
+ ScopedJuceInitialiser_GUI gui;REQUIRE(aliasProof()==0);REQUIRE(oversamplingProof()==0);REQUIRE(hybridLoopProof()==0);REQUIRE(factoryProof()==0);BetongProcessor p;REQUIRE(p.getBusCount(false)==(kIsXL?17:1));
  if constexpr(kIsXL){REQUIRE(!p.licenceUnlocked());REQUIRE(!p.activateXL("invalid test key"));BetongTestAccess::unlock(p);}
  REQUIRE(kPads==(kIsXL?32:16)&&kLanes==(kIsXL?16:8)&&kMaxSteps==(kIsXL?128:32)&&kScenes==(kIsXL?8:4));
  p.setRateAndBufferSizeDetails(48000,512);p.prepareToPlay(48000,512);p.setParam("mOn",0);p.setParam("crazy",0);p.setParam("tapeglue",0);p.setParam("rRet",0);p.setParam("dRet",0);p.setParam("clip",0);p.setParam("sweep",0);p.setParam("mcrush",0);
@@ -159,7 +190,10 @@ int main(){
  p.setParam(p.padId(0,"layerMode"),1);p.setParam(p.padId(0,"vlo0"),1);p.setParam(p.padId(0,"vhi0"),63);p.setParam(p.padId(0,"vlo1"),64);p.setParam(p.padId(0,"vhi1"),127);p.prepareToPlay(48000,512);m.clear();m.addEvent(MidiMessage::noteOn(1,36,.25f),0);p.processBlock(b,m);int velocityLow=crossings();m.clear();m.addEvent(MidiMessage::noteOn(1,36,.85f),0);p.processBlock(b,m);REQUIRE(crossings()>velocityLow+1);p.setParam(p.padId(0,"layerMode"),2);layout.outputBuses.set(1,AudioChannelSet::disabled());REQUIRE(p.setBusesLayout(layout));p.prepareToPlay(48000,512);AudioBuffer<float> stereo(2,512);p.triggerPad(0);p.processBlock(stereo,m);REQUIRE(peak(stereo,0)>.001f);std::cout<<"XL post-lane direct output isolated; disabled bus master fallback; layers loaded\n";}
  auto rejected=root.getChildFile("Rejected.betongbank");REQUIRE(rejected.createDirectory().wasOk());REQUIRE(rejected.getChildFile("BETONG.xml").replaceWithText("<!DOCTYPE BETONG SYSTEM \"missing.dtd\"><BETONG/>"));REQUIRE(p.importBank(rejected).failed());auto bank=root.getChildFile("Portable.betongbank");REQUIRE(p.exportBank(bank).wasOk());REQUIRE(p.exportBank(bank).failed());REQUIRE(p.importBank(bank).wasOk());REQUIRE(p.getPad(0).sample->source.startsWith(bank.getFullPathName()));if constexpr(kIsXL)REQUIRE(p.getPadLayer(0,1).sample->source.startsWith(bank.getFullPathName()));
  p.editLane(0,[](Lane& l){l.lock=true;});p.setParam(p.laneId(0,"cut"),2222);p.setParam(p.laneId(0,"sendA"),.42f);p.setRandomStyle(1);p.randomPattern();p.randomFx();REQUIRE(p.getPattern().lanes[0].lock&&std::abs(p.getParam(p.laneId(0,"cut"))-2222)<3&&std::abs(p.getParam(p.laneId(0,"sendA"))-.42f)<.01f);p.editLane(0,[](Lane& l){l.lock=false;});p.setRandomStyle(0);{p.prepareToPlay(48000,512);AudioBuffer<float> voice(2,512);MidiBuffer m;p.triggerPad(0);p.processBlock(voice,m);REQUIRE(p.loadFileToPad(0,hat));p.callTimerForTest();p.processBlock(voice,m);REQUIRE(std::isfinite(peak(voice,0)));}p.removeSampleFolder(root.getFullPathName());p.setSamplePool(0);for(int i=0;i<kNumKits;++i)if(String::fromUTF8(kKits[i].name)=="Core Room"){p.applyKit(i);break;}p.applyPattern(0);p.internalPlay.store(true);
- for(auto rate:{44100.,48000.,96000.})for(int block:{64,257,1024}){p.prepareToPlay(rate,block);AudioBuffer<float> b(2,block);MidiBuffer m;p.triggerPad(0);float maximum=0;for(int k=0;k<64;++k){p.processBlock(b,m);for(int c=0;c<2;++c)for(int i=0;i<block;++i)REQUIRE(std::isfinite(b.getSample(c,i)));maximum=std::max(maximum,peak(b,0));}REQUIRE(maximum>.00001f);}p.internalPlay.store(false);REQUIRE(loopTest(p,hat)==0);REQUIRE(muteTest(hat)==0);p.applyPattern(0);
+ for(auto rate:{44100.,48000.,96000.})for(int block:{64,257,1024}){p.prepareToPlay(rate,block);AudioBuffer<float> b(2,block);MidiBuffer m;p.triggerPad(0);float maximum=0;for(int k=0;k<64;++k){p.processBlock(b,m);for(int c=0;c<2;++c)for(int i=0;i<block;++i)REQUIRE(std::isfinite(b.getSample(c,i)));maximum=std::max(maximum,peak(b,0));}REQUIRE(maximum>.00001f);}p.internalPlay.store(false);REQUIRE(loopTest(p,hat)==0);REQUIRE(muteTest(hat)==0);
+ for(int i=0;i<kNumKits;++i)if(String::fromUTF8(kKits[i].name)==(kIsXL?"Deep Chamber":"Low Tunnel")){p.applyKit(i);break;}
+ for(int i=0;i<kNumPatterns;++i)if(String::fromUTF8(kPatterns[i].name)==(kIsXL?"Echo Transit":"Tunnel Air")){p.applyPattern(i);break;}
+ p.selectedLane=0;p.selectedPad=0;
  auto editor=std::unique_ptr<AudioProcessorEditor>(p.createEditor());REQUIRE(editor&&editor->isResizable());auto* bounds=editor->getConstrainer();REQUIRE(bounds);int normal=editor->getWidth();for(int pass=0;pass<2;++pass){sprak::sattEngelska(pass==0);editor.reset(p.createEditor());bounds=editor->getConstrainer();for(int width:{bounds->getMinimumWidth(),normal,bounds->getMaximumWidth()}){int height=roundToInt(width/bounds->getFixedAspectRatio());editor->setSize(width,height);bool fitted=false;for(auto* child:editor->getChildren()){auto r=child->getBoundsInParent();if(child->isVisible()&&std::abs(r.getWidth()-width)<=3&&std::abs(r.getHeight()-height)<=3)fitted=true;}REQUIRE(fitted&&clean(*editor));auto image=editor->createComponentSnapshot(editor->getLocalBounds());REQUIRE(image.isValid());String name=String(kIsXL?"BETONG_XL":"BETONG_FREE")+(pass==0?"-EN-":"-SV-")+String(width)+".png";FileOutputStream stream(File::getCurrentWorkingDirectory().getChildFile(name));REQUIRE(stream.openedOk()&&PNGImageFormat().writeImageToStream(image,stream));std::cout<<name<<" "<<width<<"×"<<height<<std::endl;
 if(width==bounds->getMaximumWidth()){
  auto* pad=dynamic_cast<TextButton*>(byID(*editor,"betong.page.pad"));auto* filter=dynamic_cast<TextButton*>(byID(*editor,"betong.page.filter"));REQUIRE(pad&&filter);pad->onClick();REQUIRE(clean(*editor));auto pimg=editor->createComponentSnapshot(editor->getLocalBounds());FileOutputStream streamPane(File::getCurrentWorkingDirectory().getChildFile(String(kIsXL?"BETONG_XL":"BETONG_FREE")+(pass==0?"-EN-PAD-":"-SV-PAD-")+String(width)+".png"));REQUIRE(streamPane.openedOk()&&PNGImageFormat().writeImageToStream(pimg,streamPane));filter->onClick();

@@ -430,7 +430,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> gridAtt;
     std::unique_ptr<WeaveView> weave;
 
-    AboutOverlay about { BETONG_PRODUCT_NAME, juce::String::fromUTF8 (BETONG_ABOUT_LINE " · v1.13.0") };
+    AboutOverlay about { BETONG_PRODUCT_NAME, juce::String::fromUTF8 (BETONG_ABOUT_LINE " · v1.13.1") };
     juce::Rectangle<int> logoArea;
     int seenVersion = -1;
     int shownPad = -1, shownLane = -1;

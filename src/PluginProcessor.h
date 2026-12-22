@@ -100,10 +100,14 @@ public:
     void polyLengths();     // POLY: 16, 15, 13, 11 per roll
 
     // Pads
-    struct PadInfo { betong::SamplePtr sample; int start = 0, end = 0; juce::String missing; };
+    struct PadInfo {
+        betong::SamplePtr sample; int start=0,end=0;juce::String missing,alias;
+        juce::String displayName() const {return sample?(alias.isNotEmpty()?alias:sample->name):juce::String();}
+    };
     PadInfo getPad (int pad) const;
     void setPad (int pad, betong::SamplePtr s, int start = -1, int end = -1);
     void setPadRange (int pad, int start, int end);
+    void setPadAlias(int pad,const juce::String& name,int layer=0);
     PadInfo getPadLayer(int pad,int layer) const;
     void setPadLayer(int pad,int layer,betong::SamplePtr sample,int start=-1,int end=-1);
     int editLayer=0; // UI-only selected layer

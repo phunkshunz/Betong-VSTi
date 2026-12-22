@@ -24,7 +24,7 @@ juce::String upper (const juce::String& t)
 juce::String padName (BetongProcessor& p, int pad)
 {
     auto info = p.getPad (pad);
-    return info.sample ? info.sample->name : (!info.missing.isEmpty()?utf8("Saknas")+": "+juce::File(info.missing).getFileNameWithoutExtension():utf8("Tom"));
+    return info.sample ? info.displayName() : (!info.missing.isEmpty()?utf8("Saknas")+": "+juce::File(info.missing).getFileNameWithoutExtension():utf8("Tom"));
 }
 
 void styleIncDec (juce::Slider& s)
@@ -199,7 +199,7 @@ void PadGrid::paint (juce::Graphics& g)
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, i == proc.selectedPad ? 2.0f : 1.0f);
 
         auto inner = r.reduced (6.0f, 3.0f);
-        if(kIsXL&&proc.showAllXL){g.setColour(tema::paperHi);g.setFont(juce::FontOptions(10.f,juce::Font::bold));g.drawFittedText(juce::String(i+1)+" "+padName(proc,i),inner.toNearestInt(),juce::Justification::centred,1,.65f);continue;}
+        if(kIsXL&&proc.showAllXL){g.setColour(tema::paperHi);g.setFont(juce::FontOptions(10.f,juce::Font::bold));g.drawFittedText(juce::String(i+1)+" "+padName(proc,i),inner.toNearestInt(),juce::Justification::centred,2,.65f);continue;}
         g.setColour (col);
         g.fillRoundedRectangle (inner.removeFromTop (4.0f), 2.0f);
         g.setColour (tema::paperHi.withAlpha(.8f));
@@ -749,7 +749,7 @@ void LaneRow::paint (juce::Graphics& g)
     }
     g.setColour (sel ? sodium : text);
     g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-    g.drawText (juce::String (lane + 1) + " " + upper (padName (proc, l.pad)), r, tag.isNotEmpty() ? juce::Justification::bottomLeft : juce::Justification::centredLeft, true);
+    g.drawFittedText (juce::String (lane + 1) + " " + upper (padName (proc, l.pad)), r, tag.isNotEmpty() ? juce::Justification::bottomLeft : juce::Justification::centredLeft,1,.72f);
 }
 
 void LaneRow::resized()
@@ -1554,7 +1554,7 @@ void RingView::paint (juce::Graphics& g)
         const bool narrow = lr.narrow;   // smal förklaring (SMIDET): namn på första raden, resten under
         auto nameArea = narrow ? row.removeFromTop (row.getHeight() / 2) : row.removeFromLeft (juce::jmin (190, row.getWidth() / 2));
         if (narrow) nameArea.setRight (lr.mute.getX() - 4);
-        g.drawText (juce::String (l + 1) + " " + (info0.sample ? info0.sample->name : utf8 ("Tom")), nameArea, juce::Justification::centredLeft, true);
+        g.drawText (juce::String (l + 1) + " " + (info0.sample ? info0.displayName() : utf8 ("Tom")), nameArea, juce::Justification::centredLeft, true);
         juce::String d = juce::String (on) + "/" + juce::String (ln.length) + "  " + kRates[juce::jlimit (0, kNumRates - 1, ln.rate)].name;
         if (ln.euclid) d += "  E rot " + juce::String (ln.rotate);
         juce::StringArray magic;
@@ -2348,7 +2348,7 @@ void BetongContent::paint (juce::Graphics& g)
     g.setColour(sodiumDk);g.setFont(juce::FontOptions(30.f,juce::Font::bold).withHorizontalScale(.85f));g.drawFittedText(BETONG_PRODUCT_NAME,logo.removeFromTop(30),juce::Justification::centredLeft,1,.75f);
     g.setColour (muted);
     g.setFont (juce::FontOptions (9.5f));
-    g.drawText (utf8 ("MASKINHALLEN · 1.13.0"), logo, juce::Justification::topLeft);
+    g.drawText (utf8 ("MASKINHALLEN · 1.13.1"), logo, juce::Justification::topLeft);
 
     auto bpmArea = headerArea.reduced (12, 6).removeFromRight (80);
     g.setColour (muted);

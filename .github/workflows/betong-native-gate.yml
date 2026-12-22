@@ -22,7 +22,7 @@ jobs:
           xvfb-run -a ./build/BetongXLPanelCheck
       - uses: actions/upload-artifact@v4
         with:
-          name: BETONG-native-1.13.0
+          name: BETONG-native-1.13.1
           path: |
             BETONG*.png
             BETONG*.wav

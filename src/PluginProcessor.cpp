@@ -359,8 +359,9 @@ void BetongProcessor::setPad (int pad, SamplePtr s, int start, int end)
 
     const juce::SpinLock::ScopedLockType guard (padLock);
     auto& owner = padOwners[(size_t) pad];
+    const auto alias=owner.sample==s?owner.alias:juce::String();
     if (owner.sample && owner.sample != s) graveyard.push_back (owner.sample);
-    owner = { std::move(s), start, end, {} };
+    owner = { std::move(s), start, end, {}, alias };
     ++stateVersion;
 }
 
@@ -368,10 +369,20 @@ BetongProcessor::PadInfo BetongProcessor::getPadLayer(int p,int layer) const {
     if constexpr(kIsXL)if(layer>0&&layer<=3){const juce::SpinLock::ScopedLockType guard(padLock);return extraLayers[(size_t)p][(size_t)(layer-1)];}return getPad(p);
 }
 void BetongProcessor::setPadLayer(int p,int layer,SamplePtr sample,int start,int end){
-    if constexpr(kIsXL)if(layer>0&&layer<=3){const juce::SpinLock::ScopedLockType guard(padLock);auto& owner=extraLayers[(size_t)p][(size_t)(layer-1)];if(owner.sample&&owner.sample!=sample)graveyard.push_back(owner.sample);int n=sample?sample->data.getNumSamples():0;start=start<0?0:juce::jlimit(0,juce::jmax(0,n-1),start);end=end<0?n:juce::jlimit(start+1,juce::jmax(start+1,n),end);owner={std::move(sample),start,end,{}};++stateVersion;return;}setPad(p,sample,start,end);
+    if constexpr(kIsXL)if(layer>0&&layer<=3){const juce::SpinLock::ScopedLockType guard(padLock);auto& owner=extraLayers[(size_t)p][(size_t)(layer-1)];const auto alias=owner.sample==sample?owner.alias:juce::String();if(owner.sample&&owner.sample!=sample)graveyard.push_back(owner.sample);int n=sample?sample->data.getNumSamples():0;start=start<0?0:juce::jlimit(0,juce::jmax(0,n-1),start);end=end<0?n:juce::jlimit(start+1,juce::jmax(start+1,n),end);owner={std::move(sample),start,end,{},alias};++stateVersion;return;}setPad(p,sample,start,end);
+}
+void BetongProcessor::setPadAlias(int pad,const juce::String& name,int layer)
+{
+    if(!juce::isPositiveAndBelow(pad,kPads))return;
+    const juce::SpinLock::ScopedLockType guard(padLock);
+    const auto alias=name.removeCharacters("\r\n\t|;").trim().substring(0,64);
+    if constexpr(kIsXL)if(layer>0&&layer<=3){extraLayers[(size_t)pad][(size_t)(layer-1)].alias=alias;++stateVersion;return;}
+    padOwners[(size_t)pad].alias=alias;++stateVersion;
 }
 bool BetongProcessor::isPadLocked(int p) const {
     if(padLocks[(size_t)p]) return true;
+    // XL has independent SOUND and PATTERN guards. FREE keeps its historic linked lock.
+    if constexpr(kIsXL)return false;
     const auto pat=getPattern(); for(auto& l:pat.lanes)if(l.pad==p && l.lock)return true; return false;
 }
 void BetongProcessor::togglePadLock(int p){padLocks[(size_t)p]=!padLocks[(size_t)p]; ++stateVersion;}
@@ -2028,7 +2039,7 @@ juce::File BetongProcessor::exportMidi (int bars)
 
         juce::MidiMessageSequence tr;
         auto info = getPad (lane.pad);
-        tr.addEvent (juce::MidiMessage::textMetaEvent (3, juce::String (li + 1) + " " + (info.sample ? info.sample->name : juce::String ("Tom"))
+        tr.addEvent (juce::MidiMessage::textMetaEvent (3, juce::String (li + 1) + " " + (info.sample ? info.displayName() : juce::String ("Tom"))
                                                           + (tonal ? juce::String (" (F2 = grundton)") : juce::String())), 0);
         const juce::int64 total = (juce::int64) bars * 4 * spb;
         for (juce::int64 n = 0; n < total; ++n)
@@ -2115,7 +2126,7 @@ juce::String BetongProcessor::aiPrompt() const
     for (int p = 0; p < kPads; ++p)
     {
         auto info = getPad (p);
-        pads << "  " << (p + 1) << " = " << (info.sample ? info.sample->name : juce::String ("tom")) << "\n";
+        pads << "  " << (p + 1) << " = " << (info.sample ? info.displayName() : juce::String ("tom")) << "\n";
     }
 
     juce::String s;
@@ -2225,6 +2236,27 @@ void BetongProcessor::copySceneTo (int target)
 //==============================================================================
 // Presets
 
+// A kit owns display labels, never audio source IDs. The same PCM can be reused
+// in another kit without copying, renaming or modifying the original resource.
+static juce::String factoryPadAlias(const char* kit,int pad)
+{
+    static constexpr struct {const char* kit;const char* prefix;} prefixes[]={
+       {"Core Room","CORE"},{"Pressure Line","PRESSURE"},{"Short Circuit","SHORT"},{"Dry Floor","FLOOR"},
+       {"Pocket Steel","POCKET"},{"Dust Loop","DUST"},{"Late Valve","VALVE"},{"Low Tunnel","TUNNEL"},
+       {"Concrete Echo","CONCRETE"},{"Muted Hall","HALL"},{"Steel Gate","GATE"},{"Cold Spring","SPRING"},
+       {"Ash and Sand","ASH"},{"Seven Teeth","SEVEN"},{"Counterweight","COUNTER"},{"Off Grid","OFF GRID"},
+       {"Blue Hour","BLUE"},{"Dust Cabinet","CABINET"},{"Bent Plate","PLATE"},{"Steel Contact","CONTACT"},
+       {"Deep Chamber","CHAMBER"},{"Tape Return","TAPE"},{"Round Circuit","ROUND"},{"Piston Pulse","PISTON"},
+       {"Fivefold Loop","FIVEFOLD"},{"Hollow Count","HOLLOW"},{"Thread Pocket","THREAD"},{"North Line","NORTH"}};
+    auto prefix=juce::String::fromUTF8(kit).toUpperCase();
+    for(auto& k:prefixes)if(juce::String::fromUTF8(k.kit)==juce::String::fromUTF8(kit)){prefix=k.prefix;break;}
+    static constexpr const char* role[]={"KICK","KICK","CLOSED HAT","OPEN HAT","CLAP","SNARE","TOM","TOM","PERC","PERC","RIM","SHAKER","SUB","STAB","TONE","TEXTURE"};
+    const int slot=pad%16, bank=pad/16;
+    int ordinal=1+bank;
+    if(slot<=1||slot==6||slot==7||slot==8||slot==9)ordinal=1+slot%2+2*bank;
+    return prefix+" "+role[slot]+" "+juce::String(ordinal).paddedLeft('0',2);
+}
+
 void BetongProcessor::applyKit (int index)
 {
     lastSlapp = {};
@@ -2250,7 +2282,7 @@ void BetongProcessor::applyKit (int index)
             }
             if(name.isEmpty()&&!names.isEmpty())for(auto& candidate:names)if(!used.contains(candidate)){name=candidate;break;}
         }
-        if(name.isNotEmpty()){loadBuiltInToPad(p,name);used.add(name);}
+        if(name.isNotEmpty()){loadBuiltInToPad(p,name);setPadAlias(p,factoryPadAlias(kKits[index].name,p));used.add(name);}
         if constexpr(kIsXL){setParam(padId(p,"sourceMode"),0);setParam(padId(p,"layerMode"),0);for(int layer=1;layer<4;++layer)setPadLayer(p,layer,{});}
         setParam (padId (p, "pitch"), 0.0f);
         setParam (padId (p, "decay"), 1.0f);
@@ -2428,6 +2460,9 @@ void BetongProcessor::randomKit()
 {
     pushUndo();editLayer=0;
     juce::Random rng(nextDiceSeed(0x4b4954u));
+    static constexpr const char* styles[]={"AUTO","CIRCUIT","MINIMAL","DUB","INDUSTRIAL","POLY"};
+    const auto aliasKit="RND "+juce::String(styles[juce::jlimit(0,5,randomStyle)]);
+
     const float crazy = getParam ("crazy");
     static const char* betongCats[16] = { "K", "K", "H", "H", "C", "C", "P", "P", "P", "P", "C", "H", "B", "S", "L", "T" };
     static const char* smidetCats[16] = { "K", "K", "H", "H", "C", "C", "F", "F", "F", "F", "F", "F", "B", "F", "F", "F" };
@@ -2479,7 +2514,7 @@ void BetongProcessor::randomKit()
         }
         // If a user-only role has no candidate, keep its existing sound instead of substituting an unrelated sample.
         bool loaded=false;
-        while(!pool.isEmpty()) { const auto chosen=pool[rng.nextInt(pool.size())]; pool.removeString(chosen); if(chosen.startsWith("builtin:")){if(auto snd=builtIn->get(chosen.substring(8))){setPad(p,snd);loaded=true;}} else loaded=loadFileToPad(p,juce::File(chosen));if(loaded){used.add(chosen);break;} }
+        while(!pool.isEmpty()) { const auto chosen=pool[rng.nextInt(pool.size())]; pool.removeString(chosen); if(chosen.startsWith("builtin:")){if(auto snd=builtIn->get(chosen.substring(8))){setPad(p,snd);setPadAlias(p,factoryPadAlias(aliasKit.toRawUTF8(),p));loaded=true;}} else loaded=loadFileToPad(p,juce::File(chosen));if(loaded){used.add(chosen);break;} }
         if(!loaded)continue;
         if constexpr(kIsXL)setParam(padId(p,"sourceMode"),0);
 
@@ -2491,7 +2526,7 @@ void BetongProcessor::randomKit()
         setParam (padId (p, "rev"), 0.0f);
         setParam (padId (p, "decay"), (p%16 >= 6 && rng.nextFloat() < crazy * 0.18f) ? 0.70f + rng.nextFloat() * 0.3f : 1.0f);
     }
-    currentKit = juce::String::fromUTF8 ("Slump-kit");
+    currentKit = aliasKit;
     ++stateVersion;
 }
 
@@ -2751,10 +2786,11 @@ juce::ValueTree BetongProcessor::buildState()
         auto info = getPad (p);
         juce::ValueTree pad ("PAD");
         pad.setProperty ("source", info.sample ? info.sample->source : info.missing, nullptr);
+        if(info.alias.isNotEmpty())pad.setProperty("alias",info.alias,nullptr);
         pad.setProperty ("locked", padLocks[(size_t)p], nullptr);
         pad.setProperty ("start", info.start, nullptr);
         pad.setProperty ("end", info.end, nullptr);
-        if constexpr(kIsXL)for(int layer=1;layer<=3;++layer){auto a=getPadLayer(p,layer);juce::ValueTree l("LAYER");l.setProperty("source",a.sample?a.sample->source:a.missing,nullptr);l.setProperty("start",a.start,nullptr);l.setProperty("end",a.end,nullptr);pad.appendChild(l,nullptr);}
+        if constexpr(kIsXL)for(int layer=1;layer<=3;++layer){auto a=getPadLayer(p,layer);juce::ValueTree l("LAYER");l.setProperty("source",a.sample?a.sample->source:a.missing,nullptr);if(a.alias.isNotEmpty())l.setProperty("alias",a.alias,nullptr);l.setProperty("start",a.start,nullptr);l.setProperty("end",a.end,nullptr);pad.appendChild(l,nullptr);}
         pads.appendChild (pad, nullptr);
     }
     tree.appendChild (pads, nullptr);
@@ -2831,8 +2867,9 @@ void BetongProcessor::restoreState (const juce::ValueTree& tree)
         else if (src.isNotEmpty() && juce::File (src).existsAsFile()) s = loadSampleFile (juce::File (src), formats);
         padLocks[(size_t)p]=(bool)pad.getProperty("locked",false);
         setPad(p,s,start,end);
+        setPadAlias(p,pad.getProperty("alias").toString());
         if (!s && src.isNotEmpty()) { const juce::SpinLock::ScopedLockType guard(padLock); padOwners[(size_t)p].missing=src; padOwners[(size_t)p].start=start; padOwners[(size_t)p].end=end; }
-        if constexpr(kIsXL)for(int layer=1;layer<=3;++layer){auto n=pad.getChild(layer-1);auto source=n.getProperty("source").toString();SamplePtr ls;if(source.startsWith("builtin:"))ls=builtIn->get(source.substring(8));else if(juce::File::isAbsolutePath(source))ls=loadSampleFile(juce::File(source),formats);setPadLayer(p,layer,ls,(int)n.getProperty("start",0),(int)n.getProperty("end",-1));if(!ls&&source.isNotEmpty()){const juce::SpinLock::ScopedLockType guard(padLock);extraLayers[(size_t)p][(size_t)(layer-1)].missing=source;}}
+        if constexpr(kIsXL)for(int layer=1;layer<=3;++layer){auto n=pad.getChild(layer-1);auto source=n.getProperty("source").toString();SamplePtr ls;if(source.startsWith("builtin:"))ls=builtIn->get(source.substring(8));else if(juce::File::isAbsolutePath(source))ls=loadSampleFile(juce::File(source),formats);setPadLayer(p,layer,ls,(int)n.getProperty("start",0),(int)n.getProperty("end",-1));setPadAlias(p,n.getProperty("alias").toString(),layer);if(!ls&&source.isNotEmpty()){const juce::SpinLock::ScopedLockType guard(padLock);extraLayers[(size_t)p][(size_t)(layer-1)].missing=source;}}
     }
 
     auto sc = tree.getChildWithName ("SCENES");
@@ -2900,6 +2937,7 @@ juce::String BetongProcessor::betongKod() const
              << juce::String (getParam (padId (p, "pitch")), 2) << "|" << juce::String (getParam (padId (p, "decay")), 2) << "|"
              << (int) getParam (padId (p, "rev")) << "|" << juce::String (getParam (padId (p, "vol")), 1) << "|" << juce::String (getParam (padId (p, "pan")), 2);
         if constexpr(kIsXL)for(auto* id:{"sourceMode","hybridMix","hybridBody","hybridStrike","hybridColour","hybridDecay"})pads<<"|"<<juce::String(getParam(padId(p,id)),3);
+        if(info.alias.isNotEmpty())pads<<"|A="<<info.alias;
         pads<<";";
     }
     r.add (pads);
@@ -2958,6 +2996,8 @@ juce::String BetongProcessor::laddaKod (const juce::String& text)
             setParam (padId (p, "rev"), (float) f[3].getIntValue()); setParam (padId (p, "vol"), f[4].getFloatValue());
             setParam (padId (p, "pan"), f[5].getFloatValue());
             if constexpr(kIsXL){int j=6;for(auto* id:{"sourceMode","hybridMix","hybridBody","hybridStrike","hybridColour","hybridDecay"}){const auto pid=padId(p,id);if(j<f.size())setParam(pid,f[j].getFloatValue());else if(auto* param=apvts.getParameter(pid))param->setValueNotifyingHost(param->getDefaultValue());++j;}}
+            for(int j=6;j<f.size();++j)if(f[j].startsWith("A=")){setPadAlias(p,f[j].substring(2));break;}
+
 
         }
     }
