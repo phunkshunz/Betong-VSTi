@@ -55,6 +55,44 @@ static int muteTest(File source){
  }
  std::cout<<"M/S regression: 8/16 lane all-M, solo precedence, held voices, incoming MIDI, unassigned audition, active freeze/rumble/stutter, exact silence all outputs within 5ms across 44.1/48/96kHz and 64/257/1024; unmute restored audio.\n";return 0;
 }
+// Direct nonlinear lane-chain measurement, actual 4x path for XL.
+static int oversamplingProof(){
+  if constexpr(kIsXL){
+    LaneChain chain;chain.prepare(48000,512);LaneChain::Params prm;prm.type=LaneChain::Off;prm.drive=.85f;
+    AudioBuffer<float> b(2,512);double fundamentalRe=0,fundamentalIm=0,aliasRe=0,aliasIm=0;
+    for(int pos=0;pos<512*100;pos+=512){
+      for(int j=0;j<512;++j){float x=.75f*std::sin(6.28318530718*(pos+j)*13000/48000.);b.setSample(0,j,x);b.setSample(1,j,x);}
+      chain.process(b,512,prm);
+      if(pos>=512*5)for(int j=0;j<512;++j){const double y=b.getSample(0,j),a=6.28318530718*(pos+j);fundamentalRe+=y*std::cos(a*13000/48000.);fundamentalIm+=y*std::sin(a*13000/48000.);aliasRe+=y*std::cos(a*9000/48000.);aliasIm+=y*std::sin(a*9000/48000.);}
+    }
+    const double ratio=std::sqrt((aliasRe*aliasRe+aliasIm*aliasIm)/(fundamentalRe*fundamentalRe+fundamentalIm*fundamentalIm));
+    REQUIRE(std::isfinite(ratio)&&ratio<.032);std::cout<<"XL nonlinear lane 4x, 13k fundamental / folded 3rd 9k = "<<20*std::log10(std::max(1e-12,ratio))<<" dB"<<std::endl;
+  }
+  return 0;
+}
+static int hybridLoopProof(){
+  if constexpr(kIsXL){
+    BetongProcessor p;BetongTestAccess::unlock(p);TestHost host;p.setPlayHead(&host);
+    p.setParam("mOn",0);p.setParam("midiOut",2);p.setParam("midiMap",0);p.setParam("morph",0);p.setParam("seqMode",0);p.setParam("grid",0);p.setParam("swing",0);p.setParam("svaj",0);p.setParam("glitch",0);p.setParam("fill",0);
+    Pattern pat{};for(auto& l:pat.lanes)l.mute=true;
+    auto& l=pat.lanes[1];l.mute=false;l.pad=2;l.length=15;l.timingProfile=2;l.steps[2].on=true;l.steps[2].grooveLock=100;
+    p.setPattern(pat);
+    for(double rate:{44100.,48000.,96000.})for(int block:{64,257,1024})for(int bars:{1,2,4,8,16}){
+      p.prepareToPlay(rate,block);const double start=8,end=start+4*bars,bpm=130,bps=bpm/(60*rate);const int split=block/2;
+      host.pos.setBpm(bpm);host.pos.setIsPlaying(true);host.pos.setIsLooping(true);host.pos.setLoopPoints(AudioPlayHead::LoopPoints{start,end});host.pos.setPpqPosition(end-split*bps);
+      AudioBuffer<float>b(2,block);MidiBuffer m;int count=0;
+      for(int cb=0;cb<(int)std::ceil((split+.04*rate)/block)+1;++cb){
+        m.clear();p.processBlock(b,m);
+        for(auto event:m)if(event.getMessage().isNoteOn()){++count;REQUIRE(event.getMessage().getNoteNumber()==38&&std::abs(cb*block+event.samplePosition-(split+(int)(.018*rate)))<=2);}
+        host.pos.setPpqPosition(start+((cb+1)*block-split)*bps);
+      }
+      REQUIRE(count==1);
+    }
+    p.setPlayHead(nullptr);std::cout<<"XL groove-lock delay: exact one 18ms-shifted event at 45 legal DAW loop wraps, all requested rate/block/bar combinations.
+";
+  }
+  return 0;
+}
 // Actual processor factory grooves: no outside recordings, synth mock, or external backing.
 static int factoryProof(){
   BetongProcessor p;if constexpr(kIsXL)BetongTestAccess::unlock(p);
@@ -63,7 +101,7 @@ static int factoryProof(){
   // Legacy exact IDs remain resolvable but hidden from browser.
   REQUIRE(!p.library().getNames().contains("K22_Grund_Techno_F")&&p.library().get("K22_Grund_Techno_F"));
   struct Recipe { int kit,pattern,fx,bpm;const char* name; };
-  const Recipe recipes[]={{3,0,0,130,"DRY_FLOOR"},{7,7,2,128,"TUNNEL_AIR"},{13,13,1,132,"COUNTERWEIGHT"}};
+  const Recipe recipes[]={{3,0,0,130,"DRY_FLOOR"},{5,24,1,124,"AFTERHOURS_CLOTH"},{13,13,1,132,"COUNTERWEIGHT"}};
   for(auto& r:recipes){
     p.applyKit(r.kit);p.applyPattern(r.pattern);p.applyFx(r.fx);
     p.setParam("mOn",0);p.setParam("glitch",0);p.setParam("bpm",(float)r.bpm);p.setParam("seqMode",0);p.setParam("out",-3);
@@ -79,6 +117,12 @@ static int factoryProof(){
     WavAudioFormat fmt;auto file=File::getCurrentWorkingDirectory().getChildFile(String(kIsXL?"BETONG_XL_":"BETONG_FREE_")+r.name+".wav");file.deleteFile();auto stream=file.createOutputStream();REQUIRE(stream);std::unique_ptr<AudioFormatWriter> wr(fmt.createWriterFor(stream.release(),48000,2,24,{},0));REQUIRE(wr&&wr->writeFromAudioSampleBuffer(out,0,samples));
     std::cout<<r.name<<" "<<r.bpm<<" bpm, "<<hitCount<<" pattern hits, peak "<<pk<<", RMS "<<rms<<std::endl;
   }
+  // Save/recall the seed counter; same roll must pick identical stock sounds and pattern.
+  p.setSamplePool(0);MemoryBlock beforeRoll;p.getStateInformation(beforeRoll);p.randomKit();p.randomPattern();
+  std::array<String,kPads> samplesAfter;for(int pad=0;pad<kPads;++pad){auto info=p.getPad(pad);samplesAfter[(size_t)pad]=info.sample?info.sample->source:String();}
+  auto patternAfter=p.getPattern();p.setStateInformation(beforeRoll.getData(),(int)beforeRoll.getSize());p.randomKit();p.randomPattern();
+  for(int pad=0;pad<kPads;++pad){auto info=p.getPad(pad);REQUIRE((info.sample?info.sample->source:String())==samplesAfter[(size_t)pad]);}
+  for(int lane=0;lane<kLanes;++lane)REQUIRE(laneToString(patternAfter.lanes[(size_t)lane])==laneToString(p.getPattern().lanes[(size_t)lane]));
   if constexpr(kIsXL){
     // Fresh synth-only voices on an empty pad, custom hybrid controls survive exact state restoration.
     p.setParam("seqMode",1);p.setParam("dRet",0);p.setParam("rRet",0);
@@ -98,7 +142,7 @@ static int factoryProof(){
   return 0;
 }
 int main(){
- ScopedJuceInitialiser_GUI gui;REQUIRE(factoryProof()==0);BetongProcessor p;REQUIRE(p.getBusCount(false)==(kIsXL?17:1));
+ ScopedJuceInitialiser_GUI gui;REQUIRE(oversamplingProof()==0);REQUIRE(hybridLoopProof()==0);REQUIRE(factoryProof()==0);BetongProcessor p;REQUIRE(p.getBusCount(false)==(kIsXL?17:1));
  if constexpr(kIsXL){REQUIRE(!p.licenceUnlocked());REQUIRE(!p.activateXL("invalid test key"));BetongTestAccess::unlock(p);}
  REQUIRE(kPads==(kIsXL?32:16)&&kLanes==(kIsXL?16:8)&&kMaxSteps==(kIsXL?128:32)&&kScenes==(kIsXL?8:4));
  p.setRateAndBufferSizeDetails(48000,512);p.prepareToPlay(48000,512);p.setParam("mOn",0);p.setParam("crazy",0);p.setParam("tapeglue",0);p.setParam("rRet",0);p.setParam("dRet",0);p.setParam("clip",0);p.setParam("sweep",0);p.setParam("mcrush",0);
@@ -111,6 +155,7 @@ int main(){
  auto editor=std::unique_ptr<AudioProcessorEditor>(p.createEditor());REQUIRE(editor&&editor->isResizable());auto* bounds=editor->getConstrainer();REQUIRE(bounds);int normal=editor->getWidth();for(int pass=0;pass<2;++pass){sprak::sattEngelska(pass==0);editor.reset(p.createEditor());bounds=editor->getConstrainer();for(int width:{bounds->getMinimumWidth(),normal,bounds->getMaximumWidth()}){int height=roundToInt(width/bounds->getFixedAspectRatio());editor->setSize(width,height);bool fitted=false;for(auto* child:editor->getChildren()){auto r=child->getBoundsInParent();if(child->isVisible()&&std::abs(r.getWidth()-width)<=3&&std::abs(r.getHeight()-height)<=3)fitted=true;}REQUIRE(fitted&&clean(*editor));auto image=editor->createComponentSnapshot(editor->getLocalBounds());REQUIRE(image.isValid());String name=String(kIsXL?"BETONG_XL":"BETONG_FREE")+(pass==0?"-EN-":"-SV-")+String(width)+".png";FileOutputStream stream(File::getCurrentWorkingDirectory().getChildFile(name));REQUIRE(stream.openedOk()&&PNGImageFormat().writeImageToStream(image,stream));std::cout<<name<<" "<<width<<"×"<<height<<std::endl;
 if(width==bounds->getMaximumWidth()){
  auto* pad=dynamic_cast<TextButton*>(byID(*editor,"betong.page.pad"));auto* filter=dynamic_cast<TextButton*>(byID(*editor,"betong.page.filter"));REQUIRE(pad&&filter);pad->onClick();REQUIRE(clean(*editor));auto pimg=editor->createComponentSnapshot(editor->getLocalBounds());FileOutputStream streamPane(File::getCurrentWorkingDirectory().getChildFile(String(kIsXL?"BETONG_XL":"BETONG_FREE")+(pass==0?"-EN-PAD-":"-SV-PAD-")+String(width)+".png"));REQUIRE(streamPane.openedOk()&&PNGImageFormat().writeImageToStream(pimg,streamPane));filter->onClick();
+ if constexpr(kIsXL){auto* h=dynamic_cast<TextButton*>(byID(*editor,"betong.page.hybrid"));REQUIRE(h);h->onClick();REQUIRE(clean(*editor));auto hybridImage=editor->createComponentSnapshot(editor->getLocalBounds());FileOutputStream streamHybrid(File::getCurrentWorkingDirectory().getChildFile(String("BETONG_XL")+(pass==0?"-EN-HYBRID-":"-SV-HYBRID-")+String(width)+".png"));REQUIRE(streamHybrid.openedOk()&&PNGImageFormat().writeImageToStream(hybridImage,streamHybrid));filter->onClick();}
  if constexpr(kIsXL){auto* all=dynamic_cast<TextButton*>(byID(*editor,"betong.xl.all"));REQUIRE(all);all->onClick();REQUIRE(clean(*editor));auto aimg=editor->createComponentSnapshot(editor->getLocalBounds());FileOutputStream streamAll(File::getCurrentWorkingDirectory().getChildFile(String("BETONG_XL")+(pass==0?"-EN-ALL-":"-SV-ALL-")+String(width)+".png"));REQUIRE(streamAll.openedOk()&&PNGImageFormat().writeImageToStream(aimg,streamAll));all->onClick();}
 }
 }}

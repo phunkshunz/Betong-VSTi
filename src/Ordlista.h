@@ -9,6 +9,16 @@ inline constexpr Par kOrdlista[] =
 {
     {"SPÅR 1-8", "TRACK 1-8"}, {"SPÅR 9-16", "TRACK 9-16"}, {"LÅS", "LOCK"}, {"SPARA", "SAVE"}, {"Saknas", "Missing"}, {"Fabrik", "Factory"}, {"Egna", "User"}, {"Blandat", "Mixed"}, {"Spara bank", "Save bank"}, {"Läs bank", "Load bank"},
 
+    {"SYNT","SYNTH"},{"Sampling","Sample"},{"Kicksynt","Kick synth"},{"Metallsynt","Metal synth"},{"Skinnsynt","Skin synth"},
+    {"Sampling + kick","Sample + kick"},{"Sampling + metall","Sample + metal"},{"Sampling + skinn","Sample + skin"},
+    {"XL KÄLLA","XL SOURCE"},{"Blandning","Blend"},{"Kropp","Body"},{"Färg","Colour"},{"Syntdecay","Synth decay"},
+    {"BLANDNING","BLEND"},{"KROPP","BODY"},{"ANSLAG","STRIKE"},{"FÄRG","COLOUR"},
+    {"Decaylås","Decay lock"},{"Tonlås","Tone lock"},{"Svänglås","Groove lock"},{"Ärv","Inherit"},
+    {"Rakt","Straight"},{"Sent","Late"},{"Hopp","Skip"},{"Timingprofil","Timing profile"},
+    {"Slumplås","Generation guard"},{"Båda","Both"},{"Ljud","Sound"},{"Mönster","Pattern"},
+    {"Ljudkälla för vald pad","Pad sound source"},
+    {"Timing: ärv","Timing: inherit"},{"Timing: rakt","Timing: straight"},{"Timing: sent","Timing: late"},{"Timing: hopp","Timing: skip"},
+    {"Lås: inget","Guard: none"},{"Lås: ljud","Guard: sound"},{"Lås: mönster","Guard: pattern"},{"Lås: båda","Guard: both"},
     { "Anslag", "Velocity" },
     { "MIDI UT: sekvenserns slag skickas ut som noter. Spår → kanal 1-8: varje spår på egen kanal, så du kan spela in dem på egna spår eller styra andra syntar. Bas, stab och lead får riktiga toner (F2 = grundton). BETONG-karta: C1 = pad 1 på kanal 1.", "MIDI OUT: the sequencer's hits are sent out as notes. Track → channel 1-8: each track on its own channel, so you can record them to separate tracks or drive other synths. Bass, stab and lead get real pitches (F2 = root). BETONG map: C1 = pad 1 on channel 1." },
     { "Jämnt 8", "Even 8" },

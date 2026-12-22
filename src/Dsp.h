@@ -81,7 +81,7 @@ public:
         oversampler->initProcessing ((size_t) maxBlock);
         for (auto& f : svfA) f.reset();
         for (auto& f : svfB) f.reset();
-        env = 0.0f;
+        env = 0.0f; silentSamples=0;
         holdL = holdR = 0.0f; holdCount = 0.0f;
     }
 
@@ -101,6 +101,14 @@ public:
         if (numSamples <= 0)
             return;
 
+        // A truly idle dry track needs no oversampling work after its FIR/IIR tail is
+        // below -160 dB. Preserve oversampling phase/latency on every non-silent input.
+        const bool quietInput=buffer.getMagnitude(0,numSamples)==0.0f;
+        const bool idleDry=p.type==Off&&p.drive<=.001f&&p.crush<=.001f;
+        if(quietInput&&idleDry&&silentSamples>=512){
+            env*=std::exp(-numSamples/(0.001f*juce::jmax(5.f,p.envDecayMs)*(float)sr));
+            return;
+        }
         juce::dsp::AudioBlock<float> block (buffer.getArrayOfWritePointers(), 2, (size_t) numSamples);
         auto up = oversampler->processSamplesUp (block);
         const double osr = sr * (BETONG_XL ? 4.0 : 2.0);
@@ -150,6 +158,11 @@ public:
         }
 
         oversampler->processSamplesDown (block);
+        if(quietInput&&idleDry&&buffer.getMagnitude(0,numSamples)<1.e-8f){
+            silentSamples=juce::jmin(512,silentSamples+numSamples);
+            if(silentSamples>=512){oversampler->reset();buffer.clear(0,numSamples);}
+        }else silentSamples=0;
+
 
         if (p.crush > 0.001f)
         {
@@ -178,6 +191,7 @@ private:
 
     double sr = 44100.0;
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
+    int silentSamples=0;
     Svf svfA[2], svfB[2];
     float env = 0.0f;
     float holdL = 0, holdR = 0, holdCount = 0;

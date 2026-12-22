@@ -240,12 +240,12 @@ void PadGrid::showPadMenu (int pad)
     }
     if constexpr(kIsXL){
         juce::PopupMenu source;
-        const char* modes[]={"Sample","Kick synth","Metal synth","Skin synth","Sample + kick","Sample + metal","Sample + skin"};
-        for(int i=0;i<7;++i)source.addItem(500+i,modes[i],true,(int)proc.getParam(proc.padId(pad,"sourceMode"))==i);
-        m.addSubMenu("XL SOURCE",source);
+        const char* modes[]={"Sampling","Kicksynt","Metallsynt","Skinnsynt","Sampling + kick","Sampling + metall","Sampling + skinn"};
+        for(int i=0;i<7;++i)source.addItem(500+i,utf8(modes[i]),true,(int)proc.getParam(proc.padId(pad,"sourceMode"))==i);
+        m.addSubMenu(utf8("XL KÄLLA"),source);
         const char* ids[]={"hybridMix","hybridBody","hybridStrike","hybridColour","hybridDecay"};
-        const char* labels[]={"Blend","Body","Strike","Colour","Synth decay"};
-        for(int j=0;j<5;++j){juce::PopupMenu sub;for(int v=0;v<=100;v+=10)sub.addItem(600+j*20+v/10,juce::String(v)+" %",true,std::abs(proc.getParam(proc.padId(pad,ids[j]))-v/100.f)<.045f);m.addSubMenu(labels[j],sub);}
+        const char* labels[]={"Blandning","Kropp","Anslag","Färg","Syntdecay"};
+        for(int j=0;j<5;++j){juce::PopupMenu sub;for(int v=0;v<=100;v+=10)sub.addItem(600+j*20+v/10,juce::String(v)+" %",true,std::abs(proc.getParam(proc.padId(pad,ids[j]))-v/100.f)<.045f);m.addSubMenu(utf8(labels[j]),sub);}
     }
     m.addSeparator();
     m.addItem (1, utf8 ("Ladda fil..."));
@@ -622,9 +622,9 @@ void StepGrid::showStepMenu (int s)
     m.addSubMenu (utf8 ("Villkor"), cond);
     if constexpr(kIsXL){
         const auto step=proc.getPattern().lanes[(size_t)lane].steps[(size_t)s];
-        const char* names[]={"Decay lock","Tone lock","Groove lock"};
+        const char* names[]={"Decaylås","Tonlås","Svänglås"};
         const int values[]={step.decayLock,step.toneLock,step.grooveLock};
-        for(int j=0;j<3;++j){juce::PopupMenu sub;sub.addItem(600+j*20,"Inherit",true,values[j]<0);for(int v=0;v<=100;v+=25)sub.addItem(601+j*20+v/25,juce::String(v)+" %",true,values[j]==v);m.addSubMenu(names[j],sub);}
+        for(int j=0;j<3;++j){juce::PopupMenu sub;sub.addItem(600+j*20,utf8("Ärv"),true,values[j]<0);for(int v=0;v<=100;v+=25)sub.addItem(601+j*20+v/25,juce::String(v)+" %",true,values[j]==v);m.addSubMenu(utf8(names[j]),sub);}
     }
     m.addSeparator();
     m.addItem (3, utf8 ("Töm spåret"));
@@ -809,12 +809,12 @@ void LaneRow::showLaneMenu()
     for (int b : { 1, 2, 4, 8 }) cr.addItem (510 + b, utf8 ("Block om ") + juce::String (b) + (b == 1 ? utf8 (" takt") : utf8 (" takter")), true, l.crBars == b);
     m.addSubMenu (utf8 ("Fråga och svar"), cr);
     if constexpr(kIsXL){
-        juce::PopupMenu timing;const char* names[]={"Inherit","Straight","Late","Skip","Swing"};
-        for(int i=0;i<5;++i)timing.addItem(600+i,names[i],true,l.timingProfile==i);
-        m.addSubMenu("Timing profile",timing);
+        juce::PopupMenu timing;const char* names[]={"Ärv","Rakt","Sent","Hopp","Swing"};
+        for(int i=0;i<5;++i)timing.addItem(600+i,utf8(names[i]),true,l.timingProfile==i);
+        m.addSubMenu(utf8("Timingprofil"),timing);
         juce::PopupMenu guards;const bool sound=proc.isPadLocked(l.pad);
-        guards.addItem(610,"None",true,!sound&&!l.lock);guards.addItem(611,"Sound",true,sound&&!l.lock);guards.addItem(612,"Pattern",true,!sound&&l.lock);guards.addItem(613,"Both",true,sound&&l.lock);
-        m.addSubMenu("Generation guard",guards);
+        guards.addItem(610,utf8("Ingen"),true,!sound&&!l.lock);guards.addItem(611,utf8("Ljud"),true,sound&&!l.lock);guards.addItem(612,utf8("Mönster"),true,!sound&&l.lock);guards.addItem(613,utf8("Båda"),true,sound&&l.lock);
+        m.addSubMenu(utf8("Slumplås"),guards);
     }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this] (int r)
     {
@@ -1844,6 +1844,17 @@ BetongContent::BetongContent (BetongProcessor& p)
     filterType.addItemList ({ "LP 24", "LP 12", "HP", "BP", "Notch", "Av" }, 1);
     addAndMakeVisible (filterType);
     for (auto* k : { &kCut, &kRes, &kDrive, &kEnv, &kDec, &kCrush, &kSendA, &kSendB, &kVol, &kPan, &kLaneSwing, &kPitch, &kDecay, &kPadVol, &kPadPan }) addAndMakeVisible (*k);
+    if constexpr(kIsXL){
+        hybridSource.addItemList({utf8("Sampling"),utf8("Kicksynt"),utf8("Metallsynt"),utf8("Skinnsynt"),utf8("Sampling + kick"),utf8("Sampling + metall"),utf8("Sampling + skinn")},1);
+        hybridSource.setTooltip(utf8("Ljudkälla för vald pad"));
+        timingProfileBox.addItemList({utf8("Timing: ärv"),utf8("Timing: rakt"),utf8("Timing: sent"),utf8("Timing: hopp"),utf8("Timing: swing")},1);
+        generationGuardBox.addItemList({utf8("Lås: inget"),utf8("Lås: ljud"),utf8("Lås: mönster"),utf8("Lås: båda")},1);
+        timingProfileBox.onChange=[this]{int v=timingProfileBox.getSelectedId()-1;if(v>=0)proc.editLane(proc.selectedLane,[&](Lane& l){l.timingProfile=v;});};
+        generationGuardBox.onChange=[this]{int v=generationGuardBox.getSelectedId()-1;if(v<0)return;const auto l=proc.getPattern().lanes[(size_t)proc.selectedLane];if(proc.isPadLocked(l.pad)!=((v&1)!=0))proc.togglePadLock(l.pad);proc.editLane(proc.selectedLane,[&](Lane& x){x.lock=(v&2)!=0;});selectionChanged();};
+        for(auto* c:std::initializer_list<juce::Component*>{&hybridSource,&timingProfileBox,&generationGuardBox,&kHybridMix,&kHybridBody,&kHybridStrike,&kHybridColour,&kHybridDecay})addChildComponent(*c);
+        tabHybrid.setComponentID("betong.page.hybrid");
+        tabHybrid.onClick=[this]{setSidePage(PageHybrid);};addAndMakeVisible(tabHybrid);
+    }
     kLaneSwing.setAccent (cold);
     kLaneDrag.setAccent (sodium);
     kLaneDrag.slider.setTooltip (utf8 ("Spårets egen släp-faktor gånger POCKET. Kicken släpar aldrig."));
@@ -2179,6 +2190,7 @@ void BetongContent::setSidePage (int page)
 {
     sidePage = page;
     const bool euclid = page == PageEuclid, motorPage = page == PageMotor, filter = page == PageFilter, padPage=page==PagePad;
+    if constexpr(kIsXL){const bool h=page==PageHybrid;tabHybrid.setToggleState(h,juce::dontSendNotification);for(auto* c:std::initializer_list<juce::Component*>{&hybridSource,&timingProfileBox,&generationGuardBox,&kHybridMix,&kHybridBody,&kHybridStrike,&kHybridColour,&kHybridDecay})c->setVisible(h);}
     tabFilter.setToggleState (filter, juce::dontSendNotification);
     tabEuclid.setToggleState (euclid, juce::dontSendNotification);
     tabMotor.setToggleState (motorPage, juce::dontSendNotification);tabPad.setToggleState(padPage,juce::dontSendNotification);
@@ -2214,6 +2226,7 @@ void BetongContent::selectionChanged()
     auto& s = proc.apvts;
     const int l = proc.selectedLane, p = proc.selectedPad;
     if constexpr(kIsXL){layerBox.setSelectedId(proc.editLayer+1,juce::dontSendNotification);layerModeBox.setSelectedId(proc.layerMode(p)+1,juce::dontSendNotification);outputBox.setSelectedId(proc.getPadOutput(p)+1,juce::dontSendNotification);}
+    if constexpr(kIsXL){const auto ln=proc.getPattern().lanes[(size_t)l];timingProfileBox.setSelectedId(ln.timingProfile+1,juce::dontSendNotification);generationGuardBox.setSelectedId(1+(proc.isPadLocked(ln.pad)?1:0)+(ln.lock?2:0),juce::dontSendNotification);}
     lockSample.setToggleState(proc.isPadLocked(p),juce::dontSendNotification);favSample.setToggleState(proc.isSampleFavourite(p),juce::dontSendNotification);samplePoolBox.setSelectedId(proc.getSamplePool()+1,juce::dontSendNotification);styleBox.setSelectedId(proc.getRandomStyle()+1,juce::dontSendNotification);
     if (l != shownLane)
     {
@@ -2236,6 +2249,14 @@ void BetongContent::selectionChanged()
     if (p != shownPad)
     {
         shownPad = p;
+        if constexpr(kIsXL){
+            hybridSourceAtt.reset();hybridSourceAtt=std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(s,proc.padId(p,"sourceMode"),hybridSource);
+            kHybridMix.attach(s,proc.padId(p,"hybridMix"),utf8("BLANDNING"));
+            kHybridBody.attach(s,proc.padId(p,"hybridBody"),utf8("KROPP"));
+            kHybridStrike.attach(s,proc.padId(p,"hybridStrike"),utf8("ANSLAG"));
+            kHybridColour.attach(s,proc.padId(p,"hybridColour"),utf8("FÄRG"));
+            kHybridDecay.attach(s,proc.padId(p,"hybridDecay"),"DECAY");
+        }
         kPitch.attach (s, BetongProcessor::padId (p, "pitch"), "PITCH");
         kDecay.attach (s, BetongProcessor::padId (p, "decay"), "DECAY");
         kPadVol.attach (s, BetongProcessor::padId (p, "vol"), "PAD VOLYM");
@@ -2435,9 +2456,15 @@ void BetongContent::resized()
     // Two accessible inspector pages: larger physical knobs, all original controls retained.
     {
         auto s=sideArea.reduced(10,6);auto tabs=s.removeFromTop(24).withTrimmedBottom(2);tabs.removeFromLeft(65);
-        tabFilter.setBounds(tabs.removeFromLeft(70));tabs.removeFromLeft(4);tabPad.setBounds(tabs.removeFromLeft(55));tabs.removeFromLeft(4);tabEuclid.setBounds(tabs.removeFromLeft(69));tabs.removeFromLeft(4);tabMotor.setBounds(tabs.removeFromLeft(70));
+        tabFilter.setBounds(tabs.removeFromLeft(70));tabs.removeFromLeft(4);tabPad.setBounds(tabs.removeFromLeft(55));tabs.removeFromLeft(4);tabEuclid.setBounds(tabs.removeFromLeft(69));tabs.removeFromLeft(4);tabMotor.setBounds(tabs.removeFromLeft(kIsXL?58:70));if constexpr(kIsXL){tabs.removeFromLeft(3);tabHybrid.setBounds(tabs.removeFromLeft(65));}
         euclidPanel->setBounds(s.withHeight(137));motorPanel->setBounds(s.withTrimmedTop(2));
         if(sidePage==PageFilter){auto type=s.removeFromTop(24);filterType.setBounds(type.removeFromLeft(125));s.removeFromTop(4);auto row1=s.removeFromTop(s.getHeight()/2);auto row2=s;int kw=row1.getWidth()/6;for(auto* k:{&kCut,&kRes,&kDrive,&kEnv,&kDec,&kLaneDrag})k->setBounds(row1.removeFromLeft(kw));for(auto* k:{&kCrush,&kSendA,&kSendB,&kVol,&kPan,&kLaneSwing})k->setBounds(row2.removeFromLeft(kw));}
+        else if(sidePage==PageHybrid&&kIsXL){
+            auto top=s.removeFromTop(26);hybridSource.setBounds(top.removeFromLeft(164).reduced(1,1));
+            timingProfileBox.setBounds(top.removeFromLeft(130).reduced(1,1));generationGuardBox.setBounds(top.reduced(1,1));
+            auto row=s.reduced(2,7);int kw=row.getWidth()/5;
+            for(auto* knob:{&kHybridMix,&kHybridBody,&kHybridStrike,&kHybridColour,&kHybridDecay})knob->setBounds(row.removeFromLeft(kw));
+        }
         else if(sidePage==PagePad){s.removeFromTop(6);auto row=s.removeFromTop(126);int kw=row.getWidth()/4;for(auto* k:{&kPitch,&kDecay,&kPadVol,&kPadPan})k->setBounds(row.removeFromLeft(kw));revButton.setBounds(s.removeFromTop(32).withSizeKeepingCentre(145,28));}
         else if(sidePage==PageEuclid){auto row=s.withTrimmedTop(140);int kw=row.getWidth()/5;for(auto* k:{&kPitch,&kDecay,&kPadVol,&kPadPan})k->setBounds(row.removeFromLeft(kw));revButton.setBounds(row.withSizeKeepingCentre(row.getWidth(),26));}
     }

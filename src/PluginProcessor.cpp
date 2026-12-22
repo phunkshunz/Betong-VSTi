@@ -1099,17 +1099,20 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
             FricHit fh;
             if (fk.any && ! fillRoll) fh = friktionHit (seq, li, n, spb, role, st, fk);
             if (! grid) t0 += fh.shiftMs * ppqPerMs;
-            if constexpr(kIsXL)if(!grid){
+            if constexpr(kIsXL){
                 // Positive offsets bounded to 18ms, included in scheduler's 0.20 PPQ guard,
                 // all copies deterministic and host-loop-safe. Kick remains anchored.
-                double extra=0;
-                if(lane.timingProfile==2)extra=8.0+5.0*h01(112);
-                else if(lane.timingProfile==3)extra=(n%3==1?13.0:2.5);
-                if(st.grooveLock>=0)extra=18.0*st.grooveLock/100.0;
-                if(li!=0)t0+=extra*ppqPerMs;
+                if(!grid){
+                    double extra=0;
+                    if(lane.timingProfile==2)extra=8.0+5.0*h01(112);
+                    else if(lane.timingProfile==3)extra=(n%3==1?13.0:2.5);
+                    if(st.grooveLock>=0)extra=18.0*st.grooveLock/100.0;
+                    if(li!=0)t0+=extra*ppqPerMs;
+                }
+                // GRID controls timing only; per-hit timbral locks still apply.
                 if(st.decayLock>=0)fh.decay=.20f+.8f*st.decayLock/100.f;
                 if(st.toneLock>=0)fh.dark=1.f-st.toneLock/100.f;
-            }   // GRID: friktionen får forma ljudet men aldrig flytta slaget
+            }
             const int rat = ratOverride > 0 ? ratOverride : juce::jlimit (1, 4, (int) st.ratchet);
             for (int k = 0; k < rat; ++k)
             {
@@ -2227,15 +2230,42 @@ void BetongProcessor::applyKit (int index)
     lastSlapp = {};
     editLayer=0;
     index = juce::jlimit (0, kNumKits - 1, index);
+    juce::StringArray used;
     for (int p = 0; p < kPads; ++p)
     {
-        if(auto* name=kKits[index].pads[p])loadBuiltInToPad(p,name);else if(p>=16){auto base=juce::String(kKits[index].pads[p%16]);auto names=builtIn->getNamesInCategory(BuiltInLibrary::categoryOf(base));if(!names.isEmpty()){auto idx=juce::jmax(0,names.indexOf(base));auto pick=names[(idx+1+p/16)%names.size()];loadBuiltInToPad(p,pick);}}
+        juce::String name;
+        if(auto* original=kKits[index].pads[p])name=original;
+        else if(p>=16){
+            auto base=juce::String(kKits[index].pads[p%16]);
+            auto names=builtIn->getNamesInCategory(BuiltInLibrary::categoryOf(base));
+            const int start=juce::jmax(0,names.indexOf(base));
+            for(int j=1;j<=names.size();++j){const auto candidate=names[(start+j)%names.size()];const auto n=candidate.toLowerCase();const int role=p%16;
+                if(role==2&&!n.contains("closed")&&!n.contains("tick"))continue;
+                if(role==3&&!n.contains("open"))continue;
+                if(role==11&&!n.contains("shaker"))continue;
+                if(role==4&&!n.contains("clap"))continue;
+                if(role==5&&!n.contains("snare"))continue;
+                if(role==10&&!n.contains("rim"))continue;
+                if(!used.contains(candidate)){name=candidate;break;}
+            }
+            if(name.isEmpty()&&!names.isEmpty())for(auto& candidate:names)if(!used.contains(candidate)){name=candidate;break;}
+        }
+        if(name.isNotEmpty()){loadBuiltInToPad(p,name);used.add(name);}
         if constexpr(kIsXL){setParam(padId(p,"sourceMode"),0);setParam(padId(p,"layerMode"),0);for(int layer=1;layer<4;++layer)setPadLayer(p,layer,{});}
         setParam (padId (p, "pitch"), 0.0f);
         setParam (padId (p, "decay"), 1.0f);
         setParam (padId (p, "rev"), 0.0f);
         setParam (padId (p, "vol"), 0.0f);
         setParam (padId (p, "pan"), 0.0f);
+    }
+    // XL polymetric factory kits also demonstrate the actual hybrid engine:
+    // stock kick/body, metal top and skin accents, restrained parallel blends.
+    if constexpr(kIsXL)if(juce::String::fromUTF8(kKits[index].group?kKits[index].group:"").containsIgnoreCase("Polyrhythm"))for(int p=0;p<kPads;++p){
+        const int role=p%16;int mode=role==0?4:role==2||role==3?5:role==8||role==9?6:0;
+        if(!mode)continue;
+        setParam(padId(p,"sourceMode"),float(mode));setParam(padId(p,"hybridMix"),role==0?.18f:.25f);
+        setParam(padId(p,"hybridBody"),.65f);setParam(padId(p,"hybridStrike"),.45f);
+        setParam(padId(p,"hybridColour"),role==0?.28f:.46f);setParam(padId(p,"hybridDecay"),role==0?.42f:.27f);
     }
     currentKit = juce::String::fromUTF8 (kKits[index].name);
     ++stateVersion;
@@ -2315,6 +2345,12 @@ void BetongProcessor::applyPattern (int index)
             }
         }
     }
+    if constexpr(kIsXL)if(juce::String::fromUTF8(pr.group?pr.group:"").containsIgnoreCase("Polyrhythm")){
+        for(int li=1;li<kLanes;++li){auto& lane=p.lanes[(size_t)li];if(lane.lock)continue;
+            lane.timingProfile=li%3+2;
+            for(int step=0;step<lane.length;++step)if(lane.steps[(size_t)step].on&&step%3==1){auto& st=lane.steps[(size_t)step];st.toneLock=65;st.decayLock=82;st.grooveLock=35;}
+        }
+    }
     setPattern (p);
     setParam ("swing", pr.swing);
     for (int l = 0; l < kLanes; ++l)
@@ -2379,10 +2415,19 @@ bool BetongProcessor::undoRandom()
     return true;
 }
 
+juce::int64 BetongProcessor::nextDiceSeed(juce::uint32 salt) noexcept
+{
+    // Same saved seed + roll counter gives the same stock result, including undo/recall.
+    // Different roll type has separate salt; every deliberate click advances the counter.
+    auto x=(diceCounter.fetch_add(1,std::memory_order_relaxed)+1)*0x9e3779b9u ^ (juce::uint32)(pMSeed?pMSeed->load():1)*0x85ebca6bu ^ salt;
+    x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;
+    return (juce::int64)x;
+}
+
 void BetongProcessor::randomKit()
 {
     pushUndo();editLayer=0;
-    juce::Random rng;
+    juce::Random rng(nextDiceSeed(0x4b4954u));
     const float crazy = getParam ("crazy");
     static const char* betongCats[16] = { "K", "K", "H", "H", "C", "C", "P", "P", "P", "P", "C", "H", "B", "S", "L", "T" };
     static const char* smidetCats[16] = { "K", "K", "H", "H", "C", "C", "F", "F", "F", "F", "F", "F", "B", "F", "F", "F" };
@@ -2483,7 +2528,7 @@ static float roleDensity (mh::Role r, int pad, mh::Rng& rng)
 void BetongProcessor::randomPattern()
 {
     pushUndo();
-    juce::Random jr;
+    juce::Random jr(nextDiceSeed(0x504154u));
     mh::Rng rng ((uint32_t) jr.nextInt());
     {
         juce::Array<int> choices;
@@ -2610,10 +2655,10 @@ void BetongProcessor::randomPattern()
 void BetongProcessor::randomFx()
 {
     pushUndo();
-    juce::Random rng;
+    juce::Random rng(nextDiceSeed(0x4658u));
     const float crazy = getParam ("crazy");
     auto pat=getPattern();std::vector<std::pair<juce::String,float>> held;
-    for(int l=0;l<kLanes;++l)if(pat.lanes[(size_t)l].lock)for(auto* field:{"sendA","sendB","crush","drive","reso","type","res","cut","env","dec"}){auto id=laneId(l,field);if(apvts.getParameter(id))held.emplace_back(id,getParam(id));}
+    for(int l=0;l<kLanes;++l)if(pat.lanes[(size_t)l].lock||(kIsXL&&isPadLocked(pat.lanes[(size_t)l].pad)))for(auto* field:{"sendA","sendB","crush","drive","reso","type","res","cut","env","dec"}){auto id=laneId(l,field);if(apvts.getParameter(id))held.emplace_back(id,getParam(id));}
     juce::Array<int> choices;
     if(randomStyle>0)for(int i=0;i<kNumFx;++i){auto group=juce::String::fromUTF8(kFx[i].group?kFx[i].group:"").toLowerCase();bool match=randomStyle==3?group.contains("dub"):randomStyle==4?group.contains("industrial")||group.contains("rumble"):group.contains("minimal")||group.contains("dub")||group.contains("rumble");if(match)choices.add(i);}
     applyFx(choices.isEmpty()?rng.nextInt(kNumFx):choices[rng.nextInt(choices.size())]);
@@ -2749,6 +2794,7 @@ juce::ValueTree BetongProcessor::buildState()
     tree.setProperty ("modernQuality", modernQuality.load(), nullptr);
     tree.setProperty ("samplePool", samplePool, nullptr);
     tree.setProperty("randomStyle",randomStyle,nullptr);
+    tree.setProperty("diceCounter",(juce::int64)diceCounter.load(std::memory_order_relaxed),nullptr);
     return tree;
 }
 
@@ -2759,6 +2805,7 @@ void BetongProcessor::restoreState (const juce::ValueTree& tree)
     modernQuality.store((bool)tree.getProperty("modernQuality",false));
     samplePool=juce::jlimit(0,2,(int)tree.getProperty("samplePool",2));
     randomStyle=juce::jlimit(0,kIsXL?5:4,(int)tree.getProperty("randomStyle",0));
+    diceCounter.store((juce::uint32)(juce::int64)tree.getProperty("diceCounter",0),std::memory_order_relaxed);
     auto paramsOnly = tree.createCopy();
     paramsOnly.removeChild (paramsOnly.getChildWithName ("PADS"), nullptr);
     paramsOnly.removeChild (paramsOnly.getChildWithName ("PATTERN"), nullptr);
@@ -2851,7 +2898,9 @@ juce::String BetongProcessor::betongKod() const
         const auto src = info.sample != nullptr ? info.sample->source : juce::String();
         pads << (src.startsWith ("builtin:") ? src.substring (8) : juce::String()) << "|"
              << juce::String (getParam (padId (p, "pitch")), 2) << "|" << juce::String (getParam (padId (p, "decay")), 2) << "|"
-             << (int) getParam (padId (p, "rev")) << "|" << juce::String (getParam (padId (p, "vol")), 1) << "|" << juce::String (getParam (padId (p, "pan")), 2) << ";";
+             << (int) getParam (padId (p, "rev")) << "|" << juce::String (getParam (padId (p, "vol")), 1) << "|" << juce::String (getParam (padId (p, "pan")), 2);
+        if constexpr(kIsXL)for(auto* id:{"sourceMode","hybridMix","hybridBody","hybridStrike","hybridColour","hybridDecay"})pads<<"|"<<juce::String(getParam(padId(p,id)),3);
+        pads<<";";
     }
     r.add (pads);
     const auto pat = getPattern();
@@ -2890,6 +2939,12 @@ juce::String BetongProcessor::laddaKod (const juce::String& text)
     for (int i = 0; i < kNumKits; ++i) if (juce::String::fromUTF8 (kKits[i].name) == kit) ki = i;
     for (int i = 0; i < kNumFx; ++i) if (juce::String::fromUTF8 (kFx[i].name) == fx) fi = i;
     if (ki >= 0) applyKit (ki);
+    else for(int i=0;i<kNumLegacyKits;++i)if(juce::String::fromUTF8(legacyKits[i].name)==kit){
+        // Existing compact codes used the old kit as fallback for custom pad slots.
+        // Explicit stored builtin IDs below always take precedence.
+        for(int p=0;p<kPads;++p)if(auto* n=legacyKits[i].pads[p])loadBuiltInToPad(p,n);
+        currentKit=kit;break;
+    }
     int egna = 0;
     {
         const auto pads = juce::StringArray::fromTokens (r[4].substring (1), ";", "");
@@ -2902,10 +2957,13 @@ juce::String BetongProcessor::laddaKod (const juce::String& text)
             setParam (padId (p, "pitch"), f[1].getFloatValue()); setParam (padId (p, "decay"), f[2].getFloatValue());
             setParam (padId (p, "rev"), (float) f[3].getIntValue()); setParam (padId (p, "vol"), f[4].getFloatValue());
             setParam (padId (p, "pan"), f[5].getFloatValue());
+            if constexpr(kIsXL){int j=6;for(auto* id:{"sourceMode","hybridMix","hybridBody","hybridStrike","hybridColour","hybridDecay"}){const auto pid=padId(p,id);if(j<f.size())setParam(pid,f[j].getFloatValue());else if(auto* param=apvts.getParameter(pid))param->setValueNotifyingHost(param->getDefaultValue());++j;}}
+
         }
     }
     if (egna > 0) svar = juce::String::fromUTF8 (" (") + juce::String (egna) + juce::String::fromUTF8 (" egna ljud fanns inte, dina behålls)");
     if (fi >= 0) applyFx (fi);
+    else for(int i=0;i<kNumLegacyFx;++i)if(juce::String::fromUTF8(legacyFx[i].name)==fx){currentFx=fx;break;}
     for (int line : { 2, 3 })
     {
         if (line == 3)   // spårens rattar: först grundläge, sedan det som står i koden

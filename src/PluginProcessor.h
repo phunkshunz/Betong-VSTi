@@ -278,6 +278,8 @@ private:
     std::vector<betong::SamplePtr> graveyard;
     std::array<bool, betong::kPads> padLocks {};
     int randomStyle=0;
+    std::atomic<juce::uint32> diceCounter{0};
+    juce::int64 nextDiceSeed(juce::uint32 salt) noexcept;
     int samplePool = 2; // factory / user / mixed; defaults to factory if no imports
     juce::StringArray sampleFavourites;
     std::atomic<bool> modernQuality { true };

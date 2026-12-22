@@ -10,12 +10,12 @@ struct HybridDrum
 {
     int kind=0;
     float blend=0,body=.65f,strike=.4f,colour=.5f,decay=.5f;
-    double sr=48000,age=0,phase=0,tune=1,lp=0,band=0;
+    double sr=48000,age=0,phase=0,tune=1,lp=0,band=0,lp2=0;
     uint32_t noise=1;
     void init(int mode,float mix,float b,float a,float c,float d,float semi,double rate,uint32_t seed) noexcept
     {
         kind=mode>0?1+(mode-1)%3:0;blend=mode==0?0:mode<=3?1:mix;
-        body=b;strike=a;colour=c;decay=d;sr=rate;age=phase=lp=band=0;
+        body=b;strike=a;colour=c;decay=d;sr=rate;age=phase=lp=band=lp2=0;
         tune=std::exp2(std::clamp(semi,-24.f,24.f)/12.0);noise=seed?seed:1;
     }
     bool done() const noexcept {return !kind||age>0.85;}
@@ -24,11 +24,12 @@ struct HybridDrum
         if(done())return 0;
         const double t=age;age+=1.0/sr;
         noise^=noise<<13;noise^=noise>>17;noise^=noise<<5;
-        const double n=(double)(noise&0xffffff)/8388607.5-1.0;
-        const double fc=std::min(sr*.30,1400+6500.0*colour);
+        const double n=((double)(noise&0xffffff)/8388607.5-1.0)*std::sqrt(sr/48000.0);
+        const double fc=std::min(sr*.24,1400+6500.0*colour);
         lp+=(n-lp)*(1-std::exp(-6.28318530718*fc/sr));
-        band+=(lp-band)*(1-std::exp(-6.28318530718*300.0/sr));
-        const double hi=lp-band;
+        lp2+=(lp-lp2)*(1-std::exp(-6.28318530718*std::min(sr*.22,fc*1.25)/sr));
+        band+=(lp2-band)*(1-std::exp(-6.28318530718*300.0/sr));
+        const double hi=lp2-band;
         const double dec=.025+.235*decay,env=std::exp(-t/dec);
         double y=0;
         if(kind==1){

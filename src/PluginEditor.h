@@ -353,6 +353,10 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> filterTypeAtt;
     Knob kCut, kRes, kDrive, kEnv, kDec, kCrush, kSendA, kSendB, kVol, kPan, kLaneSwing, kLaneDrag;
     Knob kPitch, kDecay, kPadVol, kPadPan;
+    juce::TextButton tabHybrid {"SYNT"};
+    juce::ComboBox hybridSource, timingProfileBox, generationGuardBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> hybridSourceAtt;
+    Knob kHybridMix,kHybridBody,kHybridStrike,kHybridColour,kHybridDecay;
     juce::TextButton revButton { utf8 ("Baklänges") };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> revAtt;
 
@@ -389,7 +393,7 @@ private:
     void setLowPage (int page);
     juce::Rectangle<int> lowArea;
 public:
-    enum SidePage { PageFilter = 0, PageEuclid, PageMotor, PagePad };
+    enum SidePage { PageFilter = 0, PageEuclid, PageMotor, PagePad, PageHybrid };
     void setSidePage (int page);
     void setRingMode (bool on);
 private:

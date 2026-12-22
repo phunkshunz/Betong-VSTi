@@ -201,3 +201,9 @@ cmake --build build -j
 ### 1.12.1 — mute/solo audio routing
 
 M and S affect the sounding voices, incoming MIDI / pad audition, lane processing and direct outputs, not just future sequencer hits. All muted (or all selected solos muted) fades all outputs including frozen shared FX to silence in about 5 ms. An individual muted track stops feeding the shared FX; existing shared delay/rumble/stutter tails can continue while another lane is audible. Unassigned pads are available when at least one lane is audible and no solo is active.
+
+### BETONG 1.13 — Real Grooves
+
+The visible factory library is an entirely new original PCM24 palette, generated off-line at 96 kHz and downsampled to 48 kHz. Kick, metallic tops, clap/rim, skin and modal percussion are calibrated by musical role rather than normalized to the same peak. Old embedded IDs remain resolvable for saved projects and portable banks, but are no longer offered in the new factory browser or kit dice. New instances start with a dry, stable minimal groove and the song motor off; the original motor and performance controls remain available.
+
+Both editions share the new curated factory kit, pattern and restrained effect families. XL additionally has a **SYNTH** inspector: choose Sample, Kick/Metal/Skin synthesis, or parallel sample+synth; adjust Blend, Body, Strike, Colour and Decay. Set individual track timing profiles and separate Sound/Pattern/Both guards. Right-click a grid step for per-hit Decay, Tone (dark/bright), and Groove locks; GRID keeps timing straight but does not disable timbral locks. XL's fourth bank of polymetric factory grooves demonstrates subtle hybrid blends and microtiming; the nonlinear lane stage runs at 4× oversampling. Existing direct outputs, sample layering, scene editing and mute behavior stay intact.
