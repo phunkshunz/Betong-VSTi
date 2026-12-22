@@ -36,10 +36,17 @@ jobs:
               continue
             fi
             gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$id"
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" >/dev/null 2>verify.err; then
-              echo "ERROR run still exists: $id"; exit 1
-            fi
-            grep -q 'HTTP 404' verify.err
+            gone=0
+            for wait in 1 2 3 4 5; do
+              if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" >/dev/null 2>verify.err; then
+                sleep 2
+              elif grep -q 'HTTP 404' verify.err; then
+                gone=1; break
+              else
+                cat verify.err; exit 1
+              fi
+            done
+            if [ "$gone" != 1 ]; then echo "ERROR deletion state uncertain: $id"; exit 1; fi
             echo "DELETED verified 404: $id"
             deleted=$((deleted+1))
           done
