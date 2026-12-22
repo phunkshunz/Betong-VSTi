@@ -308,6 +308,7 @@ void BetongProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     midiOutBuf.ensureSize (4096);
     midiQueueN = 0;
     expectedHostValid = false; hostLoopActive = false;
+    muteGatesPrimed = false; laneMuteGain.fill(1.0f); directMuteGain.fill(1.0f); masterMuteGain=1.0f;
     for (auto& b : laneBufs) b.setSize (2, maxBlock);
     for(auto& b:directBufs)b.setSize(2,maxBlock);
     for(auto& c:directChains)c.prepare(sr,maxBlock);
@@ -616,8 +617,34 @@ void BetongProcessor::flushMidi (juce::MidiBuffer& out, int total, bool allOff)
     midiQueueN = k;
 }
 
+// M/S applies to actual audio as well as future step triggers. Unassigned pads
+// remain playable only when at least one lane is audible and no solo is active.
+void BetongProcessor::updateMuteGates()
+{
+    bool anySolo=false;
+    for (const auto& lane:audioPattern.lanes) anySolo |= lane.solo;
+    anyAudibleLane=false;
+    for(int li=0;li<kLanes;++li){const auto& l=audioPattern.lanes[(size_t)li];laneAudible[(size_t)li]=!l.mute&&(!anySolo||l.solo);anyAudibleLane|=laneAudible[(size_t)li];}
+    laneAudible[kLanes]=anyAudibleLane&&!anySolo;
+    for(int p=0;p<kPads;++p){bool assigned=false,audible=false;for(int li=0;li<kLanes;++li)if(audioPattern.lanes[(size_t)li].pad==p){assigned=true;audible|=laneAudible[(size_t)li];}padAudible[(size_t)p]=assigned?audible:laneAudible[kLanes];}
+    if(!muteGatesPrimed){for(int li=0;li<=kLanes;++li)laneMuteGain[(size_t)li]=laneAudible[(size_t)li]?1.f:0.f;for(int p=0;p<kPads;++p)directMuteGain[(size_t)p]=padAudible[(size_t)p]?1.f:0.f;masterMuteGain=anyAudibleLane?1.f:0.f;muteGatesPrimed=true;}
+    for(auto& v:voices)if(v.s&&!laneAudible[(size_t)v.lane]){
+        if(v.delay>0)v.s=nullptr;
+        else if(!v.releasing){v.releasing=true;v.fadeStep=1.f/(float)juce::jmax(1.0,.005*sr);}
+    }
+}
+void BetongProcessor::applyMuteGain(juce::AudioBuffer<float>& b,int start,int count,float& gain,bool enabled)
+{
+    const float target=enabled?1.f:0.f;
+    if(gain==target){if(!enabled)b.clear(start,count);return;}
+    const float step=1.f/(float)juce::jmax(1.0,.005*sr);
+    // Fixed-duration, sample-wise ramp: independent of DAW buffer size.
+    for(int i=0;i<count;++i){gain=enabled?juce::jmin(1.f,gain+step):juce::jmax(0.f,gain-step);if(std::abs(gain-target)<step*.001f)gain=target;for(int c=0;c<b.getNumChannels();++c)b.getWritePointer(c,start)[i]*=gain;}
+}
+
 void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, bool chokeLane, float semi, int flags, float decayMul, float dark)
 {
+    if (!laneAudible[(size_t)lane]) return;
     if (midiEmit) emitMidi (pad, lane, gain, offset, semi);
     auto slot = audioPads[(size_t)pad];
     if constexpr(kIsXL){const int mode=(int)layerModes[(size_t)pad]->load();int order[4]{0,1,2,3},n=0;for(int l=0;l<4;++l){const auto& candidate=l==0?audioPads[(size_t)pad]:audioLayers[(size_t)pad][(size_t)(l-1)];if(candidate.sample)order[n++]=l;}if(n>0&&mode>0){int i=(int)(roundRobin[(size_t)pad]++%(unsigned)n);if(mode==1){int v=juce::jlimit(1,127,juce::roundToInt(gain*127));int best=1000;for(int z=0;z<n;++z){int k=order[z],lo=(int)layerLo[(size_t)pad][(size_t)k]->load(),hi=(int)layerHi[(size_t)pad][(size_t)k]->load();if(lo>hi)std::swap(lo,hi);int dist=v<lo?lo-v:v>hi?v-hi:0;if(dist<best){best=dist;i=z;}}}int l=order[i];slot=l==0?audioPads[(size_t)pad]:audioLayers[(size_t)pad][(size_t)(l-1)];}}
@@ -1318,6 +1345,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         if (now) { scene.store (q); queuedScene.store (-1); ++stateVersion; }
     }
     audioPattern = audioScenes[(size_t) juce::jlimit (0, kScenes - 1, scene.load())];
+    updateMuteGates();
 
     // morf mot en annan scen (gör inget om målet är scenen som spelar)
     morphScene = juce::jlimit (0, kScenes - 1, (int) pMorphTo->load());
@@ -1394,6 +1422,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             const int pad = padForMidi (msg.getNoteNumber(), msg.getChannel(), map, semi);
             if (! juce::isPositiveAndBelow (pad, kPads)) continue;
             const int li = laneForPad (pad);
+            if(!laneAudible[(size_t)li]) continue;
             const int off = m.samplePosition - done;
             startVoice (pad, li, msg.getFloatVelocity(), off, seqOff, semi);
             if (juce::isPositiveAndBelow (li, kLanes))
@@ -1533,6 +1562,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 cp.drive = juce::jmin (1.0f, cp.drive + livDrive[(size_t) li]);
             }
             chains[(size_t) li].process (lb, n, cp);
+            applyMuteGain(lb,0,n,laneMuteGain[(size_t)li],laneAudible[(size_t)li]);
 
             const float vol = prm.vol->load();
             const float pan = prm.pan->load();
@@ -1543,6 +1573,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             // stay on master-routed sounds; direct outs are ready for a DAW's own sends.
             if constexpr(kIsXL)for(int p=0;p<kPads;++p)if(directRoute[(size_t)p]>0 && laneForPad(p)==li){
                 auto& chain=directChains[(size_t)p];auto& db=directBufs[(size_t)p];if(directHit[(size_t)p])chain.trigger(laneTrigAmount[(size_t)li]);chain.process(db,n,cp);
+                applyMuteGain(db,0,n,directMuteGain[(size_t)p],padAudible[(size_t)p]);
                 auto bus=getBusBuffer(buffer,false,directRoute[(size_t)p]);bus.addFrom(0,done,db,0,0,n,gl*.5f);bus.addFrom(1,done,db,1,0,n,gr*.5f);directHit[(size_t)p]=false;
             }
             float sa = prm.sendA->load();
@@ -1564,8 +1595,9 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 bM[i] += 0.5f * (L + R) * sb;
             }
         }
-        if constexpr(kIsXL)for(int p=0;p<kPads;++p)if(directRoute[(size_t)p]>0&&laneForPad(p)==kLanes){auto bus=getBusBuffer(buffer,false,directRoute[(size_t)p]);auto& db=directBufs[(size_t)p];bus.addFrom(0,done,db,0,0,n,.5f);bus.addFrom(1,done,db,1,0,n,.5f);directHit[(size_t)p]=false;}
+        if constexpr(kIsXL)for(int p=0;p<kPads;++p)if(directRoute[(size_t)p]>0&&laneForPad(p)==kLanes){auto bus=getBusBuffer(buffer,false,directRoute[(size_t)p]);auto& db=directBufs[(size_t)p];applyMuteGain(db,0,n,directMuteGain[(size_t)p],padAudible[(size_t)p]);bus.addFrom(0,done,db,0,0,n,.5f);bus.addFrom(1,done,db,1,0,n,.5f);directHit[(size_t)p]=false;}
         // direktbussen (pads som inte ligger på något spår)
+        applyMuteGain(laneBufs[kLanes],0,n,laneMuteGain[kLanes],laneAudible[kLanes]);
         buffer.addFrom (0, done, laneBufs[kLanes], 0, 0, n);
         buffer.addFrom (1, done, laneBufs[kLanes], 1, 0, n);
 
@@ -1685,6 +1717,12 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 outR[i]=(clip>.01f?fastTanh(outR[i]*clipG)*clipNorm:juce::jlimit(-1.f,1.f,outR[i]))*outGain;
             }
         }
+
+        // Shared delay/rumble/stutter tails may ring after an individual track mute.
+        // If no lane is audible, the full master including frozen returns must
+        // reach exact silence (direct outputs have independent gates above).
+        auto masterBus=getBusBuffer(buffer,false,0);
+        applyMuteGain(masterBus,done,n,masterMuteGain,anyAudibleLane);
 
         // FÅNGA: det som spelas går hela tiden in på ett band (20 s)
         if (sequencing)

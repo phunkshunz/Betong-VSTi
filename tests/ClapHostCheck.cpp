@@ -27,7 +27,7 @@ int main(int argc,char** argv){
 #endif
  auto pathText=pluginPath.u8string();if(!entry||!clap_version_is_compatible(entry->clap_version)||!entry->init(pathText.c_str()))return 2;
  auto* f=static_cast<const clap_plugin_factory_t*>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));if(!f||f->get_plugin_count(f)!=1)return 3;
- auto* d=f->get_plugin_descriptor(f,0);if(!d||std::strcmp(d->id,argv[2])||std::strcmp(d->vendor,"Phunkshunz Audio")||std::strcmp(d->version,"1.12.0"))return 4;
+ auto* d=f->get_plugin_descriptor(f,0);if(!d||std::strcmp(d->id,argv[2])||std::strcmp(d->vendor,"Phunkshunz Audio")||std::strcmp(d->version,"1.12.1"))return 4;
  clap_host_t host{CLAP_VERSION,nullptr,"BETONG native format smoke","Phunkshunz Audio","https://phunkshunzaudio.se","1",ext,request,request,request};
  auto* p=f->create_plugin(f,&host,d->id);if(!p||!p->init(p))return 5;
  auto* ports=static_cast<const clap_plugin_audio_ports_t*>(p->get_extension(p,CLAP_EXT_AUDIO_PORTS));const unsigned count=xl?17:1;if(!ports||ports->count(p,true)!=0||ports->count(p,false)!=count)return 6;

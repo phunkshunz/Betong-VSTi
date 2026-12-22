@@ -1,5 +1,5 @@
 import pathlib as P,zipfile,hashlib,shutil
-V='1.12.0'; root=P.Path('verified');out=P.Path('seller');out.mkdir(exist_ok=True)
+V='1.12.1'; root=P.Path('verified');out=P.Path('seller');out.mkdir(exist_ok=True)
 formats=['OSX_VST3','OSX_AU','OSX_CLAP','WIN_VST3','WIN_CLAP','LINUX_VST3','LINUX_CLAP']
 for slug in ('BETONG','BETONG_XL'):
  expected=[f'{slug}_{V}_{fmt}.zip' for fmt in formats]

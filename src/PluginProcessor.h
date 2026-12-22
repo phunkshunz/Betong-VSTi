@@ -282,6 +282,16 @@ private:
     std::array<juce::AudioBuffer<float>,betong::kIsXL?betong::kPads:0> directBufs;
     std::array<betong::LaneChain,betong::kIsXL?betong::kPads:0> directChains;
     std::array<bool,betong::kPads> directHit {};
+    // Audio-thread-only mute/solo snapshot and click-free output gates.
+    std::array<bool,betong::kLanes+1> laneAudible {};
+    std::array<bool,betong::kPads> padAudible {};
+    std::array<float,betong::kLanes+1> laneMuteGain {};
+    std::array<float,betong::kPads> directMuteGain {};
+    float masterMuteGain = 1.0f;
+    bool muteGatesPrimed = false;
+    bool anyAudibleLane = true;
+    void updateMuteGates();
+    void applyMuteGain(juce::AudioBuffer<float>&, int start, int count, float& gain, bool enabled);
     std::array<int,betong::kPads> directRoute {};
     std::array<bool,kDirectOutputs> directEnabled {};
     std::array<std::atomic<float>*,betong::kPads> padOutputParam {};

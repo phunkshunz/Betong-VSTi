@@ -2295,7 +2295,7 @@ void BetongContent::paint (juce::Graphics& g)
     g.setColour(sodiumDk);g.setFont(juce::FontOptions(30.f,juce::Font::bold).withHorizontalScale(.85f));g.drawFittedText(BETONG_PRODUCT_NAME,logo.removeFromTop(30),juce::Justification::centredLeft,1,.75f);
     g.setColour (muted);
     g.setFont (juce::FontOptions (9.5f));
-    g.drawText (utf8 ("MASKINHALLEN · 1.12.0"), logo, juce::Justification::topLeft);
+    g.drawText (utf8 ("MASKINHALLEN · 1.12.1"), logo, juce::Justification::topLeft);
 
     auto bpmArea = headerArea.reduced (12, 6).removeFromRight (80);
     g.setColour (muted);

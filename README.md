@@ -196,3 +196,8 @@ Pluginet byggs automatiskt av GitHub Actions och läggs upp som release. Det bli
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
+
+
+### 1.12.1 — mute/solo audio routing
+
+M and S affect the sounding voices, incoming MIDI / pad audition, lane processing and direct outputs, not just future sequencer hits. All muted (or all selected solos muted) fades all outputs including frozen shared FX to silence in about 5 ms. An individual muted track stops feeding the shared FX; existing shared delay/rumble/stutter tails can continue while another lane is audible. Unassigned pads are available when at least one lane is audible and no solo is active.
