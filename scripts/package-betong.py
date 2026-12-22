@@ -44,18 +44,24 @@ printf 'Installed {name}. Restart and rescan your DAW.\\n'
 setlocal
 cd /d "%~dp0"
 set "ROOT=%CommonProgramFiles%\\{fmt}"
-set "BACKUP=%LOCALAPPDATA%\\Phunkshunz\\{slug}\\Backups\\%RANDOM%-%RANDOM%"
+set "BACKUPROOT=%LOCALAPPDATA%\\Phunkshunz\\{slug}\\Backups\\{fmt}"
+set "BACKUP="
 set "PLUGIN={dest.name}"
 if not exist "%ROOT%" mkdir "%ROOT%" || goto :fail
-if exist "%ROOT%\\%PLUGIN%" (
-  mkdir "%BACKUP%" || goto :fail
-  move "%ROOT%\\%PLUGIN%" "%BACKUP%\\%PLUGIN%" >nul || goto :fail
-)
+if not exist "%ROOT%\\%PLUGIN%" goto :copy
+set /a BACKUPINDEX=0
+:reservebackup
+set /a BACKUPINDEX+=1
+set "BACKUP=%BACKUPROOT%\\%RANDOM%-%RANDOM%-%BACKUPINDEX%"
+if exist "%BACKUP%" goto :reservebackup
+mkdir "%BACKUP%" || goto :fail
+move "%ROOT%\\%PLUGIN%" "%BACKUP%\\%PLUGIN%" >nul || goto :fail
+:copy
 '''+(f'xcopy "%PLUGIN%" "%ROOT%\\%PLUGIN%\\" /E /I /Y /Q >nul || goto :rollback\n' if artifact.is_dir() else 'copy /Y "%PLUGIN%" "%ROOT%\\%PLUGIN%" >nul || goto :rollback\n')+f'''echo Installed {name}. Restart and rescan your DAW.
 exit /b 0
 :rollback
 if exist "%ROOT%\\%PLUGIN%\\" (rmdir /S /Q "%ROOT%\\%PLUGIN%") else (if exist "%ROOT%\\%PLUGIN%" del /Q "%ROOT%\\%PLUGIN%")
-if exist "%BACKUP%\\%PLUGIN%" move "%BACKUP%\\%PLUGIN%" "%ROOT%\\%PLUGIN%" >nul
+if defined BACKUP if exist "%BACKUP%\\%PLUGIN%" move "%BACKUP%\\%PLUGIN%" "%ROOT%\\%PLUGIN%" >nul
 :fail
 echo Installation failed. Close the DAW and run this installer as Administrator if needed.
 exit /b 1
