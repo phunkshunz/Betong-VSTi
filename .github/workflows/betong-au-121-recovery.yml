@@ -1,0 +1,270 @@
+name: BETONG FREE + XL 1.12.1 AU assertion-only recovery and verified all formats
+on:
+  push:
+    branches: [dot/betong-free-xl-test]
+    paths: [.github/workflows/betong-au-121-recovery.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mac:
+    if: github.ref == 'refs/heads/dot/betong-free-xl-test'
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native AudioToolbox host before long plugin build
+        run: mkdir -p native && xcrun clang++ -std=c++17 -Wall -Wextra tests/AuHostCheck.cpp -framework AudioToolbox -framework CoreFoundation -o native/BetongAUCheck
+      - name: Recover the exact compiled and signed Mac customer archives, no plugin rebuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir stage dist
+          git fetch origin c756e9d45d1aa8af8ca759c7b0e88fd048cb7523
+          git diff --exit-code c756e9d45d1aa8af8ca759c7b0e88fd048cb7523 "$GITHUB_SHA" -- src assets CMakeLists.txt scripts/package-betong.py scripts/betong-seller.py
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17579504986" > stage/metadata.json
+          test "$(jq -r .workflow_run.head_sha stage/metadata.json)" = c756e9d45d1aa8af8ca759c7b0e88fd048cb7523
+          test "$(jq -r .workflow_run.id stage/metadata.json)" = 51129874341
+          test "$(jq -r .digest stage/metadata.json)" = sha256:1aa63df67335ae9aef8c1237ef474f9ee73399c018ea2699becf0aec70e66cf7
+          curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/17579504986/zip" -o stage/wrapper.zip
+          echo "1aa63df67335ae9aef8c1237ef474f9ee73399c018ea2699becf0aec70e66cf7  stage/wrapper.zip" | shasum -a 256 -c
+          python3 - <<'PY'
+          import zipfile,pathlib
+          expected={f'{p}_1.12.1_OSX_{f}.zip' for p in ('BETONG','BETONG_XL') for f in ('VST3','AU','CLAP')}
+          with zipfile.ZipFile('stage/wrapper.zip') as z:
+              assert set(z.namelist())==expected and z.testzip() is None
+              z.extractall('dist')
+          for n in expected:
+              p=pathlib.Path('dist')/n
+              with zipfile.ZipFile(p) as z: assert z.testzip() is None
+              print('Verified exact existing Mac ZIP',p,p.stat().st_size)
+          PY
+      - name: Validate actual signed customer AUs through native AudioToolbox direct factory, then test registrar if available
+        run: |
+          set -euo pipefail
+          mkdir -p native/extracted "$HOME/Library/Audio/Plug-Ins/Components"
+          ditto -x -k dist/BETONG_1.12.1_OSX_AU.zip native/extracted
+          ditto -x -k dist/BETONG_XL_1.12.1_OSX_AU.zip native/extracted
+          free="$PWD/native/extracted/BETONG_OSX_AU_1.12.1/BETONG.component"
+          xl="$PWD/native/extracted/BETONG_XL_OSX_AU_1.12.1/BETONG XL.component"
+          codesign --verify --deep --strict "$free"
+          codesign --verify --deep --strict "$xl"
+          ./native/BetongAUCheck "$free" Btng FREE
+          ./native/BetongAUCheck "$xl" Btxl XL
+          ditto "$free" "$HOME/Library/Audio/Plug-Ins/Components/BETONG.component"
+          ditto "$xl" "$HOME/Library/Audio/Plug-Ins/Components/BETONG XL.component"
+          killall -TERM AudioComponentRegistrar || true
+          found=0
+          for i in 1 2 3; do
+            auval -a > native/auval-list.log
+            if grep -Eq 'aumu[[:space:]]+Btng[[:space:]]+Phnk' native/auval-list.log && grep -Eq 'aumu[[:space:]]+Btxl[[:space:]]+Phnk' native/auval-list.log; then found=1; break; fi
+            sleep 3
+          done
+          if [ "$found" = 1 ]; then
+            auval -v aumu Btng Phnk
+            auval -v aumu Btxl Phnk
+          else
+            echo 'Headless CI registrar did not enumerate customer test AUs. Direct native AudioToolbox metadata/factory/instance/render checks passed; physical DAW registration remains unverified.'
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BETONG-FORMATS-OSX-1.12.1
+          path: dist/*.zip
+          retention-days: 3
+          if-no-files-found: error
+  package:
+    needs: mac
+    runs-on: ubuntu-24.04
+    outputs:
+      free-id: ${{ steps.free.outputs.artifact-id }}
+      xl-id: ${{ steps.xl.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Confirm exact source identity and original green Linux/Windows jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin c756e9d45d1aa8af8ca759c7b0e88fd048cb7523
+          git diff --exit-code c756e9d45d1aa8af8ca759c7b0e88fd048cb7523 "$GITHUB_SHA" -- src assets CMakeLists.txt scripts/package-betong.py scripts/betong-seller.py
+          test "$(gh api repos/"$GITHUB_REPOSITORY"/actions/runs/51129874341 --jq .head_sha)" = c756e9d45d1aa8af8ca759c7b0e88fd048cb7523
+          gh api repos/"$GITHUB_REPOSITORY"/actions/runs/51129874341/jobs --jq '[.jobs[]|select(.name=="linux" or .name=="windows")|.conclusion]' | jq -e 'length==2 and all(.=="success")'
+          test "$(gh api repos/"$GITHUB_REPOSITORY"/actions/artifacts/17578968942 --jq .digest)" = sha256:2ff9e9838ced4175119b886709d7b006f621e81844118dbd6cc3d7a38d167e64
+          test "$(gh api repos/"$GITHUB_REPOSITORY"/actions/artifacts/17578284173 --jq .digest)" = sha256:7fbaca599277ec1c312ac70063fba919fa9a584ef451d5494a72e8f26c82411d
+      - uses: actions/download-artifact@v4
+        with:
+          name: BETONG-FORMATS-OSX-1.12.1
+          path: verified
+      - uses: actions/download-artifact@v4
+        with:
+          name: BETONG-FORMATS-LINUX-1.12.1
+          path: verified
+          github-token: ${{ github.token }}
+          run-id: 51129874341
+      - uses: actions/download-artifact@v4
+        with:
+          name: BETONG-FORMATS-WIN-1.12.1
+          path: verified
+          github-token: ${{ github.token }}
+          run-id: 51129874341
+      - uses: actions/download-artifact@v4
+        with:
+          name: BETONG-native-final-1.12.1
+          path: native-preview
+          github-token: ${{ github.token }}
+          run-id: 51129874341
+      - run: python3 scripts/betong-seller.py
+      - name: Deliver exact FREE seller package
+        id: free
+        uses: actions/upload-artifact@v4
+        with:
+          name: BETONG_1.12.1_FINAL_ALL_FORMATS
+          path: seller/BETONG_1.12.1_ALL_FORMATS.zip
+          retention-days: 3
+          if-no-files-found: error
+      - name: Deliver exact locked XL seller package
+        id: xl
+        uses: actions/upload-artifact@v4
+        with:
+          name: BETONG_XL_1.12.1_FINAL_ALL_FORMATS
+          path: seller/BETONG_XL_1.12.1_ALL_FORMATS.zip
+          retention-days: 3
+          if-no-files-found: error
+  scan:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        product: [BETONG, BETONG_XL]
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Download exact seller artifact and verify provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ matrix.product == 'BETONG' && needs.package.outputs.free-id || needs.package.outputs.xl-id }}
+          PRODUCT: ${{ matrix.product }}
+        run: |
+          set -euo pipefail
+          mkdir scan evidence
+          gh api repos/"$GITHUB_REPOSITORY"/actions/artifacts/"$ARTIFACT_ID" > evidence/artifact.json
+          test "$(jq -r .workflow_run.head_sha evidence/artifact.json)" = "$GITHUB_SHA"
+          test "$(jq -r .workflow_run.id evidence/artifact.json)" = "$GITHUB_RUN_ID"
+          digest="$(jq -r .digest evidence/artifact.json)"
+          case "$digest" in sha256:*) ;; *) exit 1 ;; esac
+          curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" -o scan/wrapper.zip
+          echo "${digest#sha256:}  scan/wrapper.zip" | sha256sum -c | tee evidence/wrapper-check.log
+      - name: Validate archive CRC and safely expand every customer archive
+        env:
+          PRODUCT: ${{ matrix.product }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' | tee evidence/archive-verification.log
+          import zipfile,pathlib,io,stat,hashlib,os
+          slug=os.environ['PRODUCT']; name=f'{slug}_1.12.1_ALL_FORMATS.zip'
+          expected={f'{slug}_1.12.1_{name}.zip' for name in ('OSX_VST3','OSX_AU','OSX_CLAP','WIN_VST3','WIN_CLAP','LINUX_VST3','LINUX_CLAP')}
+          actual=pathlib.Path('scan/wrapper.zip')
+          with zipfile.ZipFile(actual) as w:
+              assert set(w.namelist())=={name} and w.testzip() is None
+              seller=w.read(name); print('Seller ALL_FORMATS SHA256:',hashlib.sha256(seller).hexdigest(),len(seller))
+              with zipfile.ZipFile(io.BytesIO(seller)) as s:
+                  assert s.testzip() is None and {x for x in s.namelist() if x.endswith('.zip')}==expected
+                  assert all(x in expected or x=='README.txt' or x.startswith(('PAYHIP/','WEBB/')) for x in s.namelist())
+                  for n in expected: assert len(s.read(n))<95_000_000
+          count=size=archives=0
+          def expand(src,dest,depth=0):
+              global count,size,archives
+              assert depth<=3
+              dest.mkdir(parents=True,exist_ok=False)
+              with zipfile.ZipFile(src) as z:
+                  archives+=1; assert z.testzip() is None
+                  names=set()
+                  for entry in z.infolist():
+                      n=entry.filename; rel=pathlib.PurePosixPath(n)
+                      assert n and not rel.is_absolute() and '..' not in rel.parts and '\\' not in n and n not in names,n
+                      names.add(n); assert not entry.flag_bits & 1; assert not stat.S_ISLNK(entry.external_attr>>16),n
+                      target=dest.joinpath(*rel.parts)
+                      if entry.is_dir(): target.mkdir(parents=True,exist_ok=True); continue
+                      assert entry.file_size<=512*1024*1024,n
+                      count+=1;size+=entry.file_size;assert count<=10000 and size<=2*1024*1024*1024,'extraction limit'
+                      target.parent.mkdir(parents=True,exist_ok=True);data=z.read(entry);target.write_bytes(data);target.chmod(0o600)
+                      print(hashlib.sha256(data).hexdigest(),len(data),target)
+                      if n.endswith('.zip'): expand(target,target.with_name(target.name+'.contents'),depth+1)
+          expand(actual,pathlib.Path('scan/extracted'));print(f'Validated {archives} archives, extracted {count} regular files and {size} bytes. CRC and layout verified.')
+          pathlib.Path('evidence/expected-files.txt').write_text(str(count)+'\n')
+          PY
+      - name: Install official ClamAV and refresh official signatures
+        run: |
+          set -euo pipefail
+          sudo apt-get update 2>&1 | tee evidence/apt-update.log
+          sudo apt-get install -y --no-install-recommends clamav clamav-freshclam 2>&1 | tee evidence/apt-install.log
+          sudo systemctl stop clamav-freshclam || true
+          grep -Eq '^DatabaseMirror[[:space:]]+database\.clamav\.net[[:space:]]*$' /etc/clamav/freshclam.conf
+          sudo freshclam --config-file=/etc/clamav/freshclam.conf --stdout --verbose 2>&1 | tee evidence/freshclam.log
+          clamscan --version --database=/var/lib/clamav | tee evidence/engine-version.log
+          for db in daily main bytecode; do f=$(find /var/lib/clamav -maxdepth 1 -name "$db.cv?" -o -name "$db.cld" | head -1);test -n "$f" && test -s "$f";sigtool --info "$f" | tee -a evidence/db-metadata.log;done
+          python3 - <<'PY' | tee evidence/freshness.log
+          import pathlib,email.utils,datetime,re
+          daily=next(x for x in pathlib.Path('/var/lib/clamav').iterdir() if x.name in ('daily.cvd','daily.cld'))
+          header=daily.open('rb').read(512).decode('ascii',errors='strict').split(':');assert header[0]=='ClamAV-VDB'
+          stamp=header[8].strip() if len(header)>8 else ''
+          if stamp.isdigit():build=datetime.datetime.fromtimestamp(int(stamp),datetime.timezone.utc)
+          else:build=email.utils.parsedate_to_datetime(re.sub(r'(\d{2})-(\d{2})(?=\s+[+-]\d{4})',r'\1:\2',header[1].strip()))
+          if build.tzinfo is None:build=build.replace(tzinfo=datetime.timezone.utc)
+          age=datetime.datetime.now(datetime.timezone.utc)-build;print('Daily signed header build time:',build.isoformat(),'age:',age);assert datetime.timedelta(hours=-1)<=age<=datetime.timedelta(hours=72)
+          PY
+      - name: Scan exact wrapper and every recursively extracted file
+        run: |
+          set -euo pipefail
+          opts=(--database=/var/lib/clamav --recursive=yes --verbose --archive-verbose --scan-archive=yes --scan-pe=yes --scan-elf=yes --alert-exceeds-max=yes --alert-encrypted-archive=yes --max-filesize=512M --max-scansize=2048M --max-recursion=30 --max-files=10000 --max-scantime=300000 --detect-pua=yes)
+          printf 'Scan flags: %s\n' "${opts[*]}" | tee evidence/scan-flags.txt
+          set +e
+          clamscan "${opts[@]}" scan/wrapper.zip 2>&1 | tee evidence/outer-clamscan.log; outer_status=${PIPESTATUS[0]}
+          clamscan "${opts[@]}" scan/extracted 2>&1 | tee evidence/extracted-clamscan.log; expanded_status=${PIPESTATUS[0]}
+          set -e
+          test "$outer_status" = 0 && test "$expanded_status" = 0
+          python3 - <<'PY' | tee evidence/scan-status.txt
+          import pathlib,re
+          expected=int(pathlib.Path('evidence/expected-files.txt').read_text())
+          for name,want in [('outer-clamscan.log',1),('extracted-clamscan.log',expected)]:
+              t=pathlib.Path('evidence',name).read_text();assert 'Infected files: 0' in t
+              m=re.search(r'Scanned files:\s*(\d+)',t);assert m and int(m.group(1))>=want
+              assert not re.search(r'(?:Heuristics\.Limits\.Exceeded|ERROR:|(?:^|\n).*\. ERROR|Skipped|scan size limit|file size limit|scan time limit)',t,re.I)
+          print(f'PASS: exact outer wrapper and at least all {expected} recursively materialized files scanned; zero infected, no skipped/limit/errors. Signature scan, not proof of absolute safety.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.product }}_1.12.1_CLAMAV_SECURITY_REVIEW
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
+  draft:
+    needs: scan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: BETONG*_1.12.1_FINAL_ALL_FORMATS
+          path: delivery
+          merge-multiple: true
+      - name: Create collaborator-only draft release after verified scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir customer
+          for f in delivery/*_ALL_FORMATS.zip; do unzip -j "$f" '*.zip' -d customer; done
+          test "$(find customer -name '*.zip' | wc -l)" = 14
+          gh release create "betong-free-xl-test-1.12.1-${GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'BETONG FREE + BETONG XL 1.12.1 — verified test candidate' --notes 'Collaborator-only draft. Separate FREE and locked XL seller packages and customer formats. Native checks and signature scan passed; physical DAW listening still pending. No licence keys included.' delivery/*_ALL_FORMATS.zip customer/*.zip
+          gh release view "betong-free-xl-test-1.12.1-${GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url | tee draft-evidence.json
+          jq -e '(.isDraft==true) and (.assets|length==16)' draft-evidence.json

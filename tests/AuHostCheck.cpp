@@ -18,7 +18,7 @@ int main(int argc,char** argv){
  auto info=CFBundleGetInfoDictionary(bundle);if(!info)return 4;auto components=static_cast<CFArrayRef>(CFDictionaryGetValue(info,CFSTR("AudioComponents")));if(!components||CFGetTypeID(components)!=CFArrayGetTypeID()||CFArrayGetCount(components)!=1)return 5;
  auto meta=static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(components,0));const auto type=str(get(meta,"type")),sub=str(get(meta,"subtype")),maker=str(get(meta,"manufacturer")),name=str(get(meta,"name"));auto factoryName=get(meta,"factoryFunction");
  if(type!="aumu"||sub!=argv[2]||maker!="Phnk"||name.find("Phunkshunz Audio:")!=0||!factoryName||str(get(info,"CFBundleShortVersionString"))!="1.12.1"){std::cerr<<type<<' '<<sub<<' '<<maker<<' '<<name<<'\n';return 6;}
- auto versionNumber=static_cast<CFNumberRef>(CFDictionaryGetValue(meta,CFSTR("version")));SInt32 version=0;if(!versionNumber||!CFNumberGetValue(versionNumber,kCFNumberSInt32Type,&version)||version!=0x010c00)return 7;
+ auto versionNumber=static_cast<CFNumberRef>(CFDictionaryGetValue(meta,CFSTR("version")));SInt32 version=0;if(!versionNumber||!CFNumberGetValue(versionNumber,kCFNumberSInt32Type,&version)||version!=0x010c01){std::cerr<<"Actual AU packed version 0x"<<std::hex<<version<<" expected 0x010c01\n";return 7;}
  if(!CFBundleLoadExecutable(bundle))return 8;auto factory=reinterpret_cast<AudioComponentFactoryFunction>(CFBundleGetFunctionPointerForName(bundle,factoryName));if(!factory)return 9;
  AudioComponentDescription desc{four(type),four(sub),four(maker),0,0};
  auto component=AudioComponentRegister(&desc,get(meta,"name"),(UInt32)version,factory);if(!component)return 10;
