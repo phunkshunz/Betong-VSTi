@@ -1,4 +1,4 @@
-name: BETONG FREE + XL 1.12.1 all formats candidate
+name: BETONG FREE + XL 1.13.0 all formats candidate
 on:
   push:
     branches: [dot/betong-free-xl-test]
@@ -28,7 +28,7 @@ jobs:
       - run: python3 scripts/package-betong.py OSX
       - uses: actions/upload-artifact@v4
         with:
-          name: BETONG-MAC-UNVERIFIED-AU-STAGING-1.12.1
+          name: BETONG-MAC-UNVERIFIED-AU-STAGING-1.13.0
           path: dist/*.zip
           retention-days: 1
           if-no-files-found: error
@@ -36,10 +36,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p native/extracted "$HOME/Library/Audio/Plug-Ins/Components"
-          ditto -x -k dist/BETONG_1.12.1_OSX_AU.zip native/extracted
-          ditto -x -k dist/BETONG_XL_1.12.1_OSX_AU.zip native/extracted
-          free="$PWD/native/extracted/BETONG_OSX_AU_1.12.1/BETONG.component"
-          xl="$PWD/native/extracted/BETONG_XL_OSX_AU_1.12.1/BETONG XL.component"
+          ditto -x -k dist/BETONG_1.13.0_OSX_AU.zip native/extracted
+          ditto -x -k dist/BETONG_XL_1.13.0_OSX_AU.zip native/extracted
+          free="$PWD/native/extracted/BETONG_OSX_AU_1.13.0/BETONG.component"
+          xl="$PWD/native/extracted/BETONG_XL_OSX_AU_1.13.0/BETONG XL.component"
           codesign --verify --deep --strict "$free"
           codesign --verify --deep --strict "$xl"
           ./native/BetongAUCheck "$free" Btng FREE
@@ -61,7 +61,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: BETONG-FORMATS-OSX-1.12.1
+          name: BETONG-FORMATS-OSX-1.13.0
           path: dist/*.zip
           retention-days: 3
           if-no-files-found: error
@@ -114,7 +114,7 @@ jobs:
       - run: python scripts/package-betong.py WIN
       - uses: actions/upload-artifact@v4
         with:
-          name: BETONG-WINDOWS-UNVERIFIED-INSTALLER-STAGING-1.12.1
+          name: BETONG-WINDOWS-UNVERIFIED-INSTALLER-STAGING-1.13.0
           path: dist/*.zip
           retention-days: 1
           if-no-files-found: error
@@ -142,7 +142,7 @@ jobs:
           if (!(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/VST3/BETONG.vst3") -or !(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/VST3/BETONG XL.vst3") -or !(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/CLAP/BETONG.clap") -or !(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/CLAP/BETONG XL.clap")) { throw 'Missing installed files' }
       - uses: actions/upload-artifact@v4
         with:
-          name: BETONG-FORMATS-WIN-1.12.1
+          name: BETONG-FORMATS-WIN-1.13.0
           path: dist/*.zip
           retention-days: 3
           if-no-files-found: error
@@ -168,14 +168,14 @@ jobs:
           xvfb-run -a ./build/BetongCLAPHost 'build/BetongXL_artefacts/Release/CLAP/BETONG XL.clap' com.phunkshunz.betongxl XL
       - uses: actions/upload-artifact@v4
         with:
-          name: BETONG-native-final-1.12.1
+          name: BETONG-native-final-1.13.0
           path: BETONG*.png
           retention-days: 3
           if-no-files-found: error
       - run: python3 scripts/package-betong.py LINUX
       - uses: actions/upload-artifact@v4
         with:
-          name: BETONG-FORMATS-LINUX-1.12.1
+          name: BETONG-FORMATS-LINUX-1.13.0
           path: dist/*.zip
           retention-days: 3
           if-no-files-found: error
@@ -191,28 +191,28 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          pattern: BETONG-FORMATS-*-1.12.1
+          pattern: BETONG-FORMATS-*-1.13.0
           path: verified
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: BETONG-native-final-1.12.1
+          name: BETONG-native-final-1.13.0
           path: native-preview
       - run: python3 scripts/betong-seller.py
       - name: Deliver exact FREE seller package
         id: free
         uses: actions/upload-artifact@v4
         with:
-          name: BETONG_1.12.1_FINAL_ALL_FORMATS
-          path: seller/BETONG_1.12.1_ALL_FORMATS.zip
+          name: BETONG_1.13.0_FINAL_ALL_FORMATS
+          path: seller/BETONG_1.13.0_ALL_FORMATS.zip
           retention-days: 3
           if-no-files-found: error
       - name: Deliver exact locked XL seller package
         id: xl
         uses: actions/upload-artifact@v4
         with:
-          name: BETONG_XL_1.12.1_FINAL_ALL_FORMATS
-          path: seller/BETONG_XL_1.12.1_ALL_FORMATS.zip
+          name: BETONG_XL_1.13.0_FINAL_ALL_FORMATS
+          path: seller/BETONG_XL_1.13.0_ALL_FORMATS.zip
           retention-days: 3
           if-no-files-found: error
   scan:
@@ -248,8 +248,8 @@ jobs:
           set -euo pipefail
           python3 - <<'PY' | tee evidence/archive-verification.log
           import zipfile,pathlib,io,stat,hashlib,os
-          slug=os.environ['PRODUCT']; name=f'{slug}_1.12.1_ALL_FORMATS.zip'
-          expected={f'{slug}_1.12.1_{name}.zip' for name in ('OSX_VST3','OSX_AU','OSX_CLAP','WIN_VST3','WIN_CLAP','LINUX_VST3','LINUX_CLAP')}
+          slug=os.environ['PRODUCT']; name=f'{slug}_1.13.0_ALL_FORMATS.zip'
+          expected={f'{slug}_1.13.0_{name}.zip' for name in ('OSX_VST3','OSX_AU','OSX_CLAP','WIN_VST3','WIN_CLAP','LINUX_VST3','LINUX_CLAP')}
           actual=pathlib.Path('scan/wrapper.zip')
           with zipfile.ZipFile(actual) as w:
               assert set(w.namelist())=={name} and w.testzip() is None
@@ -322,7 +322,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.product }}_1.12.1_CLAMAV_SECURITY_REVIEW
+          name: ${{ matrix.product }}_1.13.0_CLAMAV_SECURITY_REVIEW
           path: evidence/
           retention-days: 7
           if-no-files-found: warn
@@ -335,7 +335,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: BETONG*_1.12.1_FINAL_ALL_FORMATS
+          pattern: BETONG*_1.13.0_FINAL_ALL_FORMATS
           path: delivery
           merge-multiple: true
       - name: Create collaborator-only draft release after verified scan
@@ -346,6 +346,6 @@ jobs:
           mkdir customer
           for f in delivery/*_ALL_FORMATS.zip; do unzip -j "$f" '*.zip' -d customer; done
           test "$(find customer -name '*.zip' | wc -l)" = 14
-          gh release create "betong-free-xl-test-1.12.1-${GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'BETONG FREE + BETONG XL 1.12.1 — verified test candidate' --notes 'Collaborator-only draft. Separate FREE and locked XL seller packages and customer formats. Native checks and signature scan passed; physical DAW listening still pending. No licence keys included.' delivery/*_ALL_FORMATS.zip customer/*.zip
-          gh release view "betong-free-xl-test-1.12.1-${GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url | tee draft-evidence.json
+          gh release create "betong-free-xl-test-1.13.0-${GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title 'BETONG FREE + BETONG XL 1.13.0 — verified test candidate' --notes 'Collaborator-only draft. Separate FREE and locked XL seller packages and customer formats. Native checks and signature scan passed; physical DAW listening still pending. No licence keys included.' delivery/*_ALL_FORMATS.zip customer/*.zip
+          gh release view "betong-free-xl-test-1.13.0-${GITHUB_RUN_ID}" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url | tee draft-evidence.json
           jq -e '(.isDraft==true) and (.assets|length==16)' draft-evidence.json

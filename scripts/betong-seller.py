@@ -1,11 +1,11 @@
 import pathlib as P,zipfile,hashlib,shutil
-V='1.12.1'; root=P.Path('verified');out=P.Path('seller');out.mkdir(exist_ok=True)
+V='1.13.0'; root=P.Path('verified');out=P.Path('seller');out.mkdir(exist_ok=True)
 formats=['OSX_VST3','OSX_AU','OSX_CLAP','WIN_VST3','WIN_CLAP','LINUX_VST3','LINUX_CLAP']
 for slug in ('BETONG','BETONG_XL'):
  expected=[f'{slug}_{V}_{fmt}.zip' for fmt in formats]
  shots=sorted(P.Path('native-preview').glob(('BETONG_FREE' if slug=='BETONG' else 'BETONG_XL')+'-*.png'));assert shots
  actual='BETONG' if slug=='BETONG' else 'BETONG XL'
- desc=('BETONG is a free 16-pad, eight-track techno sampler with independent polyrhythm, four scenes, groove, loop slicing, library-driven kit randomization, performance FX and original factory audio.' if slug=='BETONG' else 'BETONG XL expands the sequencer to 16 tracks, 32 pads, 128 step pages and eight scenes. Four sample layers, velocity ranges, round robin and a mixer with 16 assignable stereo direct outputs provide extended production workflows. Existing XL licence required.')+'\nShared audio engine, portable preset banks, bilingual scalable B layout. Original audio library. Test candidate; physical DAW listening not yet certified.\n'
+ desc=('BETONG is a free 16-pad, eight-track techno sampler with independent polyrhythm, four scenes, groove, loop slicing, library-driven kit randomization and performance FX. The Real Grooves factory bank replaces the old stock catalogue with 108 original calibrated 24-bit one-shots, 8 kits, 29 sparse minimal and hypnotic patterns, dub and industrial rhythms, and controlled effect recipes.' if slug=='BETONG' else 'BETONG XL expands the sequencer to 16 tracks, 32 pads, 128 step pages and eight scenes. Four sample layers, velocity ranges, round robin and a mixer with 16 assignable stereo direct outputs provide extended production workflows. Real Grooves adds 140 original PCM24 factory sounds, 28 kits, 41 patterns and 12 effect recipes, an actual hybrid drum engine (kick, metal and skin), per-pad source/blend/body/strike/colour/decay, per-step decay/tone/groove locks, per-track timing profiles and separate sound/pattern generation guards. Existing XL licence required.')+'\nPortable preset banks, bilingual scalable B layout. Original audio library, with legacy embedded sample IDs retained for existing sessions. Test candidate; physical DAW listening not yet certified.\n'
  archive=out/f'{slug}_{V}_ALL_FORMATS.zip'
  with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
   for n in expected:
