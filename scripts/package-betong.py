@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import os,sys,pathlib as P,shutil,subprocess,plistlib,zipfile,tempfile,stat
-OS=sys.argv[1]; V='1.13.0'; output=P.Path('dist');output.mkdir(exist_ok=True)
+OS=sys.argv[1]; V='1.13.1'; output=P.Path('dist');output.mkdir(exist_ok=True)
 formats={'OSX':('VST3','AU','CLAP'),'WIN':('VST3','CLAP'),'LINUX':('VST3','CLAP')}[OS]
 for slug,target,name in [('BETONG','Betong','BETONG'),('BETONG_XL','BetongXL','BETONG XL')]:
  for fmt in formats:
