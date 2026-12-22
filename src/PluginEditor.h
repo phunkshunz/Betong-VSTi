@@ -330,12 +330,12 @@ private:
     juce::ComboBox kitBox, patternBox, fxBox;
     DiceButton diceKit { "KIT" }, diceFx { "FX" }, dicePattern { utf8 ("MÖNSTER") }, diceAll { "ALLT", true };
     juce::TextButton undoButton { utf8 ("Ångra") }, playButton;
-    juce::TextButton prevPreset { "<" }, nextPreset { ">" }, saveBank { "SAVE" }, importBank { "BANK" };
+    juce::TextButton prevPreset { "<" }, nextPreset { ">" }, saveBank { utf8("SPARA") }, importBank { "BANK" };
     int activePreset = 0;
     void stepPreset (int delta);
-    juce::TextButton prevSample { "<" }, nextSample { ">" }, lockSample { "LOCK" }, favSample { "FAV" };
-    juce::ComboBox samplePoolBox, layerBox, layerModeBox, outputBox, laneBankBox, stepBankBox, padBankBox;
-    juce::TextButton mixButton {"MIX"}, velocityButton {"VEL"}, allViewButton {"ALL"};
+    juce::TextButton prevSample { "<" }, nextSample { ">" }, lockSample { utf8("LÅS") }, favSample { "FAV" };
+    juce::ComboBox samplePoolBox, styleBox, layerBox, layerModeBox, outputBox, laneBankBox, stepBankBox, padBankBox;
+    juce::TextButton mixButton {"MIX"}, velocityButton {"VEL"}, allViewButton {utf8("ALLT")};
     void showMixer();
 
     Knob crazyKnob, swingKnob, bpmKnob;
@@ -363,6 +363,7 @@ private:
     BarSlider svajSlider { "SVAJ" }, glitchSlider { "GLITCH" }, densSlider { "DENSITET" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> svajAtt, glitchAtt, densAtt;
     juce::TextButton ringButton { "RING" }, tabFilter { "FILTER" }, tabEuclid { "EUKLID" }, tabMotor { "MOTOR" };
+    juce::TextButton tabPad { "PAD" };
     juce::TextButton kodButton { "KOD" }, motorButton { juce::String::fromUTF8 ("LÅT DEN LEVA") }, breedButton { "AVLA" };
     MorphSlider morphSlider;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> morphAtt;
@@ -388,7 +389,7 @@ private:
     void setLowPage (int page);
     juce::Rectangle<int> lowArea;
 public:
-    enum SidePage { PageFilter = 0, PageEuclid, PageMotor };
+    enum SidePage { PageFilter = 0, PageEuclid, PageMotor, PagePad };
     void setSidePage (int page);
     void setRingMode (bool on);
 private:

@@ -2312,9 +2312,10 @@ void BetongProcessor::randomKit()
         if (p == 15 && rng.nextBool()) cat = "V";
         if (p >= 2 && rng.nextFloat() < crazy * 0.35f) cat = wild[rng.nextInt (7)];
         juce::StringArray pool;
-        if(samplePool!=1) for(auto& n:builtIn->getNamesInCategory(cat)) if(!used.contains("builtin:"+n)) pool.add("builtin:"+n);
+        auto weighted=[&](juce::String path){pool.add(path);if(sampleFavourites.contains(path)){pool.add(path);pool.add(path);}auto n=path.toLowerCase();auto has=[&](std::initializer_list<const char*> words){for(auto* x:words)if(n.contains(x))return true;return false;};bool style=randomStyle==1?has({"909","808","clean","tight","classic"}):randomStyle==2?has({"minimal","dry","short","click","rim","tight"}):randomStyle==3?has({"dub","rumble","deep","tape","echo"}):randomStyle==4?has({"metal","industrial","hard","dist","rost"}):false;if(style){pool.add(path);pool.add(path);}};
+        if(samplePool!=1) for(auto& n:builtIn->getNamesInCategory(cat)) if(!used.contains("builtin:"+n))weighted("builtin:"+n);
         if(samplePool!=0) for(auto& f:userFiles) if(userRole(f.getFullPathName())==cat && nearTempo(f.getFileNameWithoutExtension()) && !used.contains(f.getFullPathName())) {
-           const auto path=f.getFullPathName(); pool.add(path); if(sampleFavourites.contains(path)){pool.add(path);pool.add(path);}
+           const auto path=f.getFullPathName(); weighted(path);
         }
         // If a user-only role has no candidate, keep its existing sound instead of substituting an unrelated sample.
         bool loaded=false;
@@ -2324,6 +2325,7 @@ void BetongProcessor::randomKit()
         float pitch = 0.0f;
         if (p >= 2 && rng.nextFloat() < crazy * 0.4f)
             pitch = (float) juce::roundToInt ((rng.nextFloat() * 2.0f - 1.0f) * crazy * 7.0f);
+        if(randomStyle>0&&(cat=="B"||cat=="S"||cat=="L")){static constexpr int notes[]{-7,-5,-2,0,3,5,7,10};float best=100;int pick=0;for(int sem:notes)if(std::abs(pitch-sem)<best){best=std::abs(pitch-sem);pick=sem;}pitch=(float)pick;}
         setParam (padId (p, "pitch"), pitch);
         setParam (padId (p, "rev"), (p >= 2 && rng.nextFloat() < crazy * 0.12f) ? 1.0f : 0.0f);
         setParam (padId (p, "decay"), (p >= 2 && rng.nextFloat() < crazy * 0.3f) ? 0.3f + rng.nextFloat() * 0.5f : 1.0f);
@@ -2367,6 +2369,7 @@ void BetongProcessor::randomPattern()
     pushUndo();
     juce::Random jr;
     mh::Rng rng ((uint32_t) jr.nextInt());
+    if(randomStyle>0){juce::Array<int> choices;for(int i=0;i<kNumPatterns;++i){auto g=juce::String::fromUTF8(kPatterns[i].group?kPatterns[i].group:"").toLowerCase();bool match=randomStyle==1?g.contains("classic circuits"):randomStyle==2?g.contains("minimal")||g.contains("hypnot"):randomStyle==3?g.contains("dub"):randomStyle==4?g.contains("hårt")||g.contains("industrial")||g.contains("peak"):g.contains("xl arrangement");if(match)choices.add(i);}if(!choices.isEmpty()){applyPattern(choices[jr.nextInt(choices.size())]);return;}}
     const float crazy = getParam ("crazy");
     Pattern p = getPattern();
 
@@ -2483,7 +2486,12 @@ void BetongProcessor::randomFx()
     pushUndo();
     juce::Random rng;
     const float crazy = getParam ("crazy");
-    applyFx (rng.nextInt (kNumFx));
+    auto pat=getPattern();std::vector<std::pair<juce::String,float>> held;
+    for(int l=0;l<kLanes;++l)if(pat.lanes[(size_t)l].lock)for(auto* field:{"sendA","sendB","crush","drive","reso","type","res","cut","env","dec"}){auto id=laneId(l,field);if(apvts.getParameter(id))held.emplace_back(id,getParam(id));}
+    juce::Array<int> choices;
+    if(randomStyle>0)for(int i=0;i<kNumFx;++i){auto group=juce::String::fromUTF8(kFx[i].group?kFx[i].group:"").toLowerCase();bool match=randomStyle==3?group.contains("dub"):randomStyle==4?group.contains("dist")||group.contains("rumble"):group.contains("minimal")||group.contains("dub")||group.contains("rumble");if(match)choices.add(i);}
+    applyFx(choices.isEmpty()?rng.nextInt(kNumFx):choices[rng.nextInt(choices.size())]);
+    for(auto& param:held)setParam(param.first,param.second);
     auto wiggle = [&] (const char* id, float lo, float hi)
     {
         const float v = getParam (id) + (rng.nextFloat() * 2.0f - 1.0f) * crazy * 0.3f * (hi - lo);
@@ -2493,7 +2501,7 @@ void BetongProcessor::randomFx()
     wiggle ("rSize", 0.0f, 1.0f); wiggle ("rDrive", 0.0f, 1.0f); wiggle ("clip", 0.0f, 1.0f);
     if (rng.nextFloat() < crazy * 0.5f) setParam ("dTime", (float) rng.nextInt (6));
     for (int l = 1; l < kLanes; ++l)
-        if (rng.nextFloat() < crazy * 0.3f)
+        if (!pat.lanes[(size_t)l].lock && rng.nextFloat() < crazy * 0.3f)
             setParam (laneId (l, "sendA"), rng.nextFloat() * 0.8f);
     currentFx = juce::String::fromUTF8 ("Slump-effekter");
     ++stateVersion;
@@ -2613,6 +2621,7 @@ juce::ValueTree BetongProcessor::buildState()
     tree.setProperty ("version", 3, nullptr);
     tree.setProperty ("modernQuality", modernQuality.load(), nullptr);
     tree.setProperty ("samplePool", samplePool, nullptr);
+    tree.setProperty("randomStyle",randomStyle,nullptr);
     return tree;
 }
 
@@ -2622,6 +2631,7 @@ void BetongProcessor::restoreState (const juce::ValueTree& tree)
 
     modernQuality.store((bool)tree.getProperty("modernQuality",false));
     samplePool=juce::jlimit(0,2,(int)tree.getProperty("samplePool",2));
+    randomStyle=juce::jlimit(0,kIsXL?5:4,(int)tree.getProperty("randomStyle",0));
     auto paramsOnly = tree.createCopy();
     paramsOnly.removeChild (paramsOnly.getChildWithName ("PADS"), nullptr);
     paramsOnly.removeChild (paramsOnly.getChildWithName ("PATTERN"), nullptr);

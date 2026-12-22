@@ -33,6 +33,9 @@ void styleIncDec (juce::Slider& s)
     s.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 26, 20);
     s.setIncDecButtonsMode (juce::Slider::incDecButtonsDraggable_Vertical);
     s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    s.setColour(juce::Slider::textBoxTextColourId,tema::ink);
+    s.setColour(juce::Slider::textBoxBackgroundColourId,tema::paperLo);
+    s.setColour(juce::Label::textColourId,tema::ink);
     s.setColour (juce::TextButton::buttonColourId, raised);
 }
 } // namespace
@@ -645,7 +648,7 @@ LaneRow::LaneRow (BetongProcessor& p, int laneIndex, std::function<void (int)> o
     hitsSlider.setTooltip (utf8 ("Euklid: antal slag"));
     rotSlider.setTooltip (utf8 ("Euklid: rotation"));
 
-    lockButton.setButtonText (utf8 ("Lås"));
+    lockButton.setButtonText("L");
     for (auto* b : { &euclidButton, &muteButton, &soloButton, &lockButton })
     {
         b->setClickingTogglesState (true);
@@ -1704,6 +1707,7 @@ BetongContent::BetongContent (BetongProcessor& p)
     importBank.onClick=[this]{chooser=std::make_unique<juce::FileChooser>(utf8("Läs bank"));chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectDirectories,[safe=juce::Component::SafePointer<BetongContent>(this)](const juce::FileChooser& f){if(!safe||!f.getResult().isDirectory())return;auto r=safe->proc.importBank(f.getResult());if(r.failed())juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"BETONG",r.getErrorMessage());else safe->selectionChanged();});};
     for(auto* b:{&prevPreset,&nextPreset,&saveBank,&importBank})addAndMakeVisible(*b);
     samplePoolBox.addItem(utf8("Fabrik"),1);samplePoolBox.addItem(utf8("Egna"),2);samplePoolBox.addItem(utf8("Blandat"),3);samplePoolBox.setSelectedId(proc.getSamplePool()+1,juce::dontSendNotification);samplePoolBox.onChange=[this]{proc.setSamplePool(samplePoolBox.getSelectedId()-1);};addAndMakeVisible(samplePoolBox);
+    styleBox.addItemList({"Auto","Classic Circuits","Hypnotic minimal","Dub drift","Industrial"},1);if constexpr(kIsXL)styleBox.addItem("XL long form",6);styleBox.setSelectedId(proc.getRandomStyle()+1,juce::dontSendNotification);styleBox.onChange=[this]{proc.setRandomStyle(styleBox.getSelectedId()-1);};styleBox.setTooltip(utf8("Stil för tärningarna"));addAndMakeVisible(styleBox);
     prevSample.onClick=[this]{if(proc.stepPad(proc.selectedPad,-1))selectionChanged();};nextSample.onClick=[this]{if(proc.stepPad(proc.selectedPad,1))selectionChanged();};
     lockSample.onClick=[this]{proc.togglePadLock(proc.selectedPad);selectionChanged();};favSample.onClick=[this]{proc.toggleSampleFavourite(proc.selectedPad);selectionChanged();};
     for(auto* b:{&prevSample,&nextSample,&lockSample,&favSample}) addAndMakeVisible(*b);
@@ -1711,9 +1715,10 @@ BetongContent::BetongContent (BetongProcessor& p)
       layerBox.addItemList({"A","B","C","D"},1);layerBox.setSelectedId(1);layerBox.onChange=[this]{proc.editLayer=layerBox.getSelectedId()-1;wave.refresh();selectionChanged();};
       layerModeBox.addItemList({"Single","Velocity","Round robin"},1);layerModeBox.onChange=[this]{proc.setParam(proc.padId(proc.selectedPad,"layerMode"),layerModeBox.getSelectedId()-1);};
       outputBox.addItem("Master",1);for(int i=1;i<=16;++i)outputBox.addItem("Direct "+juce::String(i),i+1);outputBox.onChange=[this]{proc.setPadOutput(proc.selectedPad,outputBox.getSelectedId()-1);};outputBox.setTooltip("Direct stems retain pad/lane shaping, omit master sends. Disabled DAW output returns to master.");
-      laneBankBox.addItemList({"LANES 1–8","LANES 9–16"},1);laneBankBox.setSelectedId(1);laneBankBox.onChange=[this]{proc.laneBank=laneBankBox.getSelectedId()-1;resized();};
-      stepBankBox.addItemList({"1–32","33–64","65–96","97–128"},1);stepBankBox.setSelectedId(1);stepBankBox.onChange=[this]{proc.stepBank=stepBankBox.getSelectedId()-1;for(auto& r:rows)r->repaint();};
-      padBankBox.addItemList({"PADS 1–16","PADS 17–32"},1);padBankBox.setSelectedId(1);padBankBox.onChange=[this]{proc.padBank=padBankBox.getSelectedId()-1;proc.selectedPad=16*proc.padBank;proc.editLayer=0;selectionChanged();};
+      laneBankBox.addItemList({utf8("SPÅR 1-8"),utf8("SPÅR 9-16")},1);laneBankBox.setSelectedId(1);laneBankBox.onChange=[this]{proc.laneBank=laneBankBox.getSelectedId()-1;resized();};
+      stepBankBox.addItemList({"1-32","33-64","65-96","97-128"},1);stepBankBox.setSelectedId(1);stepBankBox.onChange=[this]{proc.stepBank=stepBankBox.getSelectedId()-1;for(auto& r:rows)r->repaint();};
+      padBankBox.addItemList({"PADS 1-16","PADS 17-32"},1);padBankBox.setSelectedId(1);padBankBox.onChange=[this]{proc.padBank=padBankBox.getSelectedId()-1;proc.selectedPad=16*proc.padBank;proc.editLayer=0;selectionChanged();};
+      allViewButton.setComponentID("betong.xl.all");
       mixButton.onClick=[this]{showMixer();};allViewButton.onClick=[this]{proc.showAllXL=!proc.showAllXL;allViewButton.setToggleState(proc.showAllXL,juce::dontSendNotification);resized();pads.repaint();};
       velocityButton.onClick=[this]{auto pad=proc.selectedPad,layer=proc.editLayer;juce::PopupMenu m;int lo=(int)proc.getParam(proc.padId(pad,("vlo"+juce::String(layer)).toRawUTF8())),hi=(int)proc.getParam(proc.padId(pad,("vhi"+juce::String(layer)).toRawUTF8()));m.addSectionHeader("Velocity "+juce::String(lo)+"–"+juce::String(hi));juce::PopupMenu low,high;for(int n=1;n<=127;++n){low.addItem(100+n,juce::String(n),true,n==lo);high.addItem(300+n,juce::String(n),true,n==hi);}m.addSubMenu("Minimum",low);m.addSubMenu("Maximum",high);m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&velocityButton),[safe=juce::Component::SafePointer<BetongContent>(this),pad,layer](int n){if(!safe||!n)return;auto id=safe->proc.padId(pad,((n>300?"vhi":"vlo")+juce::String(layer)).toRawUTF8());safe->proc.setParam(id,(float)(n>300?n-300:n-100));});};
       for(auto* c:std::initializer_list<juce::Component*>{&layerBox,&layerModeBox,&outputBox,&laneBankBox,&stepBankBox,&padBankBox,&mixButton,&velocityButton,&allViewButton})addAndMakeVisible(*c);
@@ -1765,7 +1770,7 @@ BetongContent::BetongContent (BetongProcessor& p)
     playButton.onClick = [this] { proc.internalPlay.store (playButton.getToggleState()); };
     addAndMakeVisible (playButton);
 
-    crazyKnob.attach (s, "crazy", "GALENSKAP");
+    crazyKnob.attach(s,"crazy",utf8("KAOS"));
     swingKnob.attach (s, "swing", "SWING");
     bpmKnob.attach (s, "bpm", "TEMPO");
     bpmKnob.setAccent (cold);
@@ -1899,7 +1904,9 @@ BetongContent::BetongContent (BetongProcessor& p)
         addAndMakeVisible (*b);
     }
     tabFilter.setToggleState (true, juce::dontSendNotification);
+    tabFilter.setComponentID("betong.page.filter");tabPad.setComponentID("betong.page.pad");
     tabFilter.onClick = [this] { setSidePage (PageFilter); };
+    tabPad.onClick=[this]{setSidePage(PagePad);};addAndMakeVisible(tabPad);
     tabEuclid.onClick = [this] { setSidePage (PageEuclid); };
     tabMotor.onClick = [this] { setSidePage (PageMotor); };
     tabMotor.setTooltip (utf8 ("MOTOR: energikurva, låtform och rattarna som får beatet att leva"));
@@ -2046,7 +2053,7 @@ BetongContent::BetongContent (BetongProcessor& p)
         if (! kIsSmidet) setLowPage (0);
     }
 
-    setSize (W, H);
+    setSize(W,H);if(!kIsSmidet)setSidePage(PageFilter);
     selectionChanged();
     addChildComponent (about);
     startTimerHz (30);
@@ -2138,20 +2145,20 @@ void BetongContent::setLowPage (int page)
 void BetongContent::setSidePage (int page)
 {
     sidePage = page;
-    const bool euclid = page == PageEuclid, motorPage = page == PageMotor, filter = page == PageFilter;
+    const bool euclid = page == PageEuclid, motorPage = page == PageMotor, filter = page == PageFilter, padPage=page==PagePad;
     tabFilter.setToggleState (filter, juce::dontSendNotification);
     tabEuclid.setToggleState (euclid, juce::dontSendNotification);
-    tabMotor.setToggleState (motorPage, juce::dontSendNotification);
+    tabMotor.setToggleState (motorPage, juce::dontSendNotification);tabPad.setToggleState(padPage,juce::dontSendNotification);
     for (auto* c : std::initializer_list<juce::Component*> { &filterType, &kCut, &kRes, &kDrive, &kEnv, &kDec, &kCrush, &kSendA, &kSendB, &kVol, &kPan, &kLaneSwing, &kLaneDrag })
         c->setVisible (filter);
     // motorfliken tar hela sidopanelen, padens rattar göms så länge (BETONG)
     for (auto* c : std::initializer_list<juce::Component*> { &kPitch, &kDecay, &kPadVol, &kPadPan, &revButton })
-        c->setVisible (! motorPage);
+        c->setVisible(padPage||euclid);
     euclidPanel->setVisible (euclid);
     motorPanel->setVisible (motorPage);
     if (euclid) euclidPanel->refresh();
     if (motorPage) motorPanel->tick();
-    repaint (sideArea);
+    resized();repaint(sideArea);
 }
 
 void BetongContent::setRingMode (bool on)
@@ -2174,7 +2181,7 @@ void BetongContent::selectionChanged()
     auto& s = proc.apvts;
     const int l = proc.selectedLane, p = proc.selectedPad;
     if constexpr(kIsXL){layerBox.setSelectedId(proc.editLayer+1,juce::dontSendNotification);layerModeBox.setSelectedId(proc.layerMode(p)+1,juce::dontSendNotification);outputBox.setSelectedId(proc.getPadOutput(p)+1,juce::dontSendNotification);}
-    lockSample.setToggleState(proc.isPadLocked(p),juce::dontSendNotification);favSample.setToggleState(proc.isSampleFavourite(p),juce::dontSendNotification);samplePoolBox.setSelectedId(proc.getSamplePool()+1,juce::dontSendNotification);
+    lockSample.setToggleState(proc.isPadLocked(p),juce::dontSendNotification);favSample.setToggleState(proc.isSampleFavourite(p),juce::dontSendNotification);samplePoolBox.setSelectedId(proc.getSamplePool()+1,juce::dontSendNotification);styleBox.setSelectedId(proc.getRandomStyle()+1,juce::dontSendNotification);
     if (l != shownLane)
     {
         shownLane = l;
@@ -2284,9 +2291,7 @@ void BetongContent::paint (juce::Graphics& g)
     drawPanel (g, headerArea, {});
     auto h = headerArea.reduced (12, 6);
     auto logo = h.removeFromLeft (140);
-    g.setColour (sodium);
-    g.setFont (juce::FontOptions (31.0f, juce::Font::bold).withHorizontalScale (0.78f));
-    tele::plaque(g,(logo.removeFromTop (30)).toFloat().reduced(1),BETONG_PRODUCT_NAME);
+    g.setColour(sodiumDk);g.setFont(juce::FontOptions(30.f,juce::Font::bold).withHorizontalScale(.85f));g.drawFittedText(BETONG_PRODUCT_NAME,logo.removeFromTop(30),juce::Justification::centredLeft,1,.75f);
     g.setColour (muted);
     g.setFont (juce::FontOptions (9.5f));
     g.drawText (utf8 ("MASKINHALLEN · 1.12.0"), logo, juce::Justification::topLeft);
@@ -2306,8 +2311,8 @@ void BetongContent::paint (juce::Graphics& g)
     }
     else
     {
-        drawPanel (g, waveArea, utf8 ("SAMPLING · PAD ") + juce::String (proc.selectedPad + 1));
-        drawPanel(g,padsArea,kIsXL?"PADS · 32":"PADS · 16");
+        drawPanel(g,waveArea,utf8("SAMPLING · PAD ")+juce::String(proc.selectedPad+1),padName(proc,proc.selectedPad));
+        drawPanel(g,padsArea,kIsXL?"PADS / 32":"PADS / 16");
     }
 
     // sidopanel
@@ -2317,8 +2322,7 @@ void BetongContent::paint (juce::Graphics& g)
     {
         drawPanel (g, sideArea, utf8 ("SPÅR ") + juce::String (proc.selectedLane + 1),
                    "PAD " + juce::String (proc.selectedPad + 1));
-        g.setColour (line);
-        g.drawHorizontalLine (sideArea.getY() + 170, (float) sideArea.getX() + 12, (float) sideArea.getRight() - 12);
+
     }
 
     // sequencer
@@ -2389,35 +2393,20 @@ void BetongContent::resized()
     {
         auto w=waveArea.reduced(9,6);w.removeFromTop(20);auto top=w.removeFromTop(24);
         prevSample.setBounds(top.removeFromLeft(27));top.removeFromLeft(3);nextSample.setBounds(top.removeFromLeft(27));top.removeFromLeft(3);
-        favSample.setBounds(top.removeFromLeft(45));top.removeFromLeft(3);lockSample.setBounds(top.removeFromLeft(47));top.removeFromLeft(3);loadButton.setBounds(top.removeFromLeft(80));top.removeFromLeft(3);libButton.setBounds(top.removeFromLeft(80));
+        favSample.setBounds(top.removeFromLeft(45));top.removeFromLeft(3);lockSample.setBounds(top.removeFromLeft(47));top.removeFromLeft(3);loadButton.setBounds(top.removeFromLeft(80));top.removeFromLeft(3);libButton.setBounds(top.removeFromLeft(80));top.removeFromLeft(4);styleBox.setBounds(top.removeFromLeft(156));
         top=w.removeFromTop(25).reduced(0,1);slappButton.setBounds(top.removeFromLeft(85));top.removeFromLeft(3);chopMode.setBounds(top.removeFromLeft(88));top.removeFromLeft(3);sensitivity.setBounds(top.removeFromLeft(105));top.removeFromLeft(3);chopButton.setBounds(top.removeFromLeft(125));
         auto bottom=w.removeFromBottom(26);samplePoolBox.setBounds(bottom.removeFromLeft(136).reduced(1,1));if constexpr(kIsXL){layerBox.setBounds(bottom.removeFromLeft(61).reduced(1,1));layerModeBox.setBounds(bottom.removeFromLeft(105).reduced(1,1));velocityButton.setBounds(bottom.removeFromLeft(42).reduced(1,1));outputBox.setBounds(bottom.reduced(1,1));}
         wave.setBounds(w.reduced(0,4));
     }
 
-    // sidopanel: spårets filter (2 rader rattar) + pad
+    // Two accessible inspector pages: larger physical knobs, all original controls retained.
     {
-        auto s = sideArea.reduced (10, 6);
-        auto tabs = s.removeFromTop (22).withTrimmedBottom (2);
-        tabs.removeFromLeft (64);
-        tabFilter.setBounds (tabs.removeFromLeft (70)); tabs.removeFromLeft (4);
-        tabEuclid.setBounds (tabs.removeFromLeft (70)); tabs.removeFromLeft (4);
-        tabMotor.setBounds (tabs.removeFromLeft (70));
-        euclidPanel->setBounds (s.withHeight (22 + 4 + 56 + 56));
-        motorPanel->setBounds (s.withTrimmedTop (2));
-        auto typeRow = s.removeFromTop (22);
-        filterType.setBounds (typeRow.removeFromLeft (110));
-        s.removeFromTop (4);
-        auto row1 = s.removeFromTop (56);
-        auto row2 = s.removeFromTop (56);
-        const int kw = row1.getWidth() / 6;
-        for (auto* k : { &kCut, &kRes, &kDrive, &kEnv, &kDec, &kLaneDrag }) k->setBounds (row1.removeFromLeft (kw));
-        for (auto* k : { &kCrush, &kSendA, &kSendB, &kVol, &kPan, &kLaneSwing }) k->setBounds (row2.removeFromLeft (kw));
-        s.removeFromTop (8);
-        auto padRow = s.removeFromTop (56);
-        for (auto* k : { &kPitch, &kDecay, &kPadVol, &kPadPan }) k->setBounds (padRow.removeFromLeft (kw));
-        padRow.removeFromLeft (8);
-        revButton.setBounds (padRow.withSizeKeepingCentre (padRow.getWidth(), 26));
+        auto s=sideArea.reduced(10,6);auto tabs=s.removeFromTop(24).withTrimmedBottom(2);tabs.removeFromLeft(65);
+        tabFilter.setBounds(tabs.removeFromLeft(70));tabs.removeFromLeft(4);tabPad.setBounds(tabs.removeFromLeft(55));tabs.removeFromLeft(4);tabEuclid.setBounds(tabs.removeFromLeft(69));tabs.removeFromLeft(4);tabMotor.setBounds(tabs.removeFromLeft(70));
+        euclidPanel->setBounds(s.withHeight(137));motorPanel->setBounds(s.withTrimmedTop(2));
+        if(sidePage==PageFilter){auto type=s.removeFromTop(24);filterType.setBounds(type.removeFromLeft(125));s.removeFromTop(4);auto row1=s.removeFromTop(s.getHeight()/2);auto row2=s;int kw=row1.getWidth()/6;for(auto* k:{&kCut,&kRes,&kDrive,&kEnv,&kDec,&kLaneDrag})k->setBounds(row1.removeFromLeft(kw));for(auto* k:{&kCrush,&kSendA,&kSendB,&kVol,&kPan,&kLaneSwing})k->setBounds(row2.removeFromLeft(kw));}
+        else if(sidePage==PagePad){s.removeFromTop(6);auto row=s.removeFromTop(126);int kw=row.getWidth()/4;for(auto* k:{&kPitch,&kDecay,&kPadVol,&kPadPan})k->setBounds(row.removeFromLeft(kw));revButton.setBounds(s.removeFromTop(32).withSizeKeepingCentre(145,28));}
+        else if(sidePage==PageEuclid){auto row=s.withTrimmedTop(140);int kw=row.getWidth()/5;for(auto* k:{&kPitch,&kDecay,&kPadVol,&kPadPan})k->setBounds(row.removeFromLeft(kw));revButton.setBounds(row.withSizeKeepingCentre(row.getWidth(),26));}
     }
 
     // The full sequencer stays above workshop, all original actions remain directly accessible.

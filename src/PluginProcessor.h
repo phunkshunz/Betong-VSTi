@@ -119,6 +119,8 @@ public:
 
     void setSamplePool (int pool) { samplePool = juce::jlimit (0, 2, pool); }
     int getSamplePool() const { return samplePool; }
+    int getRandomStyle()const{return randomStyle;}
+    void setRandomStyle(int st){randomStyle=juce::jlimit(0,betong::kIsXL?5:4,st);++stateVersion;}
     juce::Result exportBank (const juce::File& dir);
     juce::Result importBank (const juce::File& dir);
 
@@ -271,6 +273,7 @@ private:
     std::array<std::atomic<const betong::Sample*>, 48> voiceUses {};
     std::vector<betong::SamplePtr> graveyard;
     std::array<bool, betong::kPads> padLocks {};
+    int randomStyle=0;
     int samplePool = 2; // factory / user / mixed; defaults to factory if no imports
     juce::StringArray sampleFavourites;
     std::atomic<bool> modernQuality { true };
