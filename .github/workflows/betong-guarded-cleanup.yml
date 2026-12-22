@@ -1,0 +1,48 @@
+name: BETONG guarded old redundant failed-run cleanup
+on:
+  push:
+    branches: [dot/betong-free-xl-test]
+    paths: [.github/workflows/betong-guarded-cleanup.yml]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cleanup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Delete only completed unsuccessful zero-artifact old test runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          final=51139457805
+          original=51129874341
+          reserve=51112887204
+          # Never remove any success, main/tag run, active run, protected provenance,
+          # newer run, or any run with an artifact even if it is otherwise redundant.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?branch=dot%2Fbetong-free-xl-test&per_page=100" --jq '.workflow_runs[]' > before.jsonl
+          jq -s --argjson final "$final" --argjson original "$original" --argjson reserve "$reserve" --argjson self "$GITHUB_RUN_ID" '[.[]|select(.id<$final and .id!=$original and .id!=$reserve and .id!=$self and .head_branch=="dot/betong-free-xl-test" and .status=="completed" and (.conclusion=="failure" or .conclusion=="cancelled" or .conclusion=="skipped"))|.id]' before.jsonl > candidates.json
+          deleted=0
+          kept=0
+          for id in $(jq -r '.[]' candidates.json); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
+            jq -e --argjson final "$final" --argjson original "$original" --argjson reserve "$reserve" --argjson self "$GITHUB_RUN_ID" '.id<$final and .id!=$original and .id!=$reserve and .id!=$self and .head_branch=="dot/betong-free-xl-test" and .status=="completed" and (.conclusion=="failure" or .conclusion=="cancelled" or .conclusion=="skipped")' <<<"$run" >/dev/null
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?per_page=1" --jq '.total_count')
+            if [ "$count" != 0 ]; then
+              echo "PROTECTED $id (has $count artifacts)"
+              kept=$((kept+1))
+              continue
+            fi
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$id"
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" >/dev/null 2>verify.err; then
+              echo "ERROR run still exists: $id"; exit 1
+            fi
+            grep -q 'HTTP 404' verify.err
+            echo "DELETED verified 404: $id"
+            deleted=$((deleted+1))
+          done
+          for run in "$final" "$original" "$reserve"; do gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.id,.status,.conclusion]'; done
+          for artifact in 17582870427 17582340757 17583405218 17581677657 17579504986 17581314143 17573761729 17574002615; do gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact" --jq '[.id,.name,.expired]'; done
+          echo "RESULT deleted=$deleted protected_artifact_runs=$kept all_successes_and_main_untouched"
