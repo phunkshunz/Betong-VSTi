@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Preflight Windows PowerShell native .NET hash and installer on inert file/folder payloads before compiler
+      - name: Preflight Windows installer and native .NET hash in explicit isolated CI folders before compiler
         shell: pwsh
         run: |
           @'
@@ -29,15 +29,16 @@ jobs:
           '@ | python -
           python scripts/package-betong.py WIN
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:CommonProgramFiles=Join-Path $env:RUNNER_TEMP "BETONG_DUMMY_SMOKE"
-          $env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP "BETONG_DUMMY_BACKUPS"
+          $env:BETONG_SMOKE_PLUGIN_ROOT=Join-Path $env:RUNNER_TEMP "BETONG_DUMMY_SMOKE"
+          $env:BETONG_SMOKE_BACKUP_ROOT=Join-Path $env:RUNNER_TEMP "BETONG_DUMMY_BACKUPS"
           Get-ChildItem dist/*.zip | ForEach-Object {
             $tmp=Join-Path $env:RUNNER_TEMP ("BETONG_DUMMY_"+[guid]::NewGuid().ToString('N'))
             Expand-Archive -LiteralPath $_.FullName -DestinationPath $tmp
             $installer=Join-Path (Get-ChildItem $tmp -Directory | Select-Object -First 1).FullName 'installera.bat'
             1..4 | ForEach-Object { & cmd.exe /d /c $installer; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
           }
-          if (!(Test-Path "$env:CommonProgramFiles/VST3/BETONG.vst3") -or !(Test-Path "$env:CommonProgramFiles/VST3/BETONG XL.vst3") -or !(Test-Path "$env:CommonProgramFiles/CLAP/BETONG.clap") -or !(Test-Path "$env:CommonProgramFiles/CLAP/BETONG XL.clap")) { throw 'Preflight missing installed fixture' }
+          if (!(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/VST3/BETONG.vst3") -or !(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/VST3/BETONG XL.vst3") -or !(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/CLAP/BETONG.clap") -or !(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/CLAP/BETONG XL.clap")) { throw 'Preflight missing installed fixture' }
+          Get-ChildItem $env:BETONG_SMOKE_PLUGIN_ROOT -Recurse | Select-Object -ExpandProperty FullName
           Remove-Item -LiteralPath build,dist -Recurse -Force
           Write-Host 'Installer preflight: all four inert payloads, four rapid installs each and verified backups passed.'
       - run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DBETONG_BUILD_XL=ON -DBETONG_CLAP=ON
@@ -63,8 +64,8 @@ jobs:
       - name: Smoke-test extracted customer ZIPs four times, verify installed hashes and backups
         shell: pwsh
         run: |
-          $env:CommonProgramFiles=Join-Path $env:RUNNER_TEMP "BETONG_INSTALL_SMOKE"
-          $env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP "BETONG_BACKUPS"
+          $env:BETONG_SMOKE_PLUGIN_ROOT=Join-Path $env:RUNNER_TEMP "BETONG_INSTALL_SMOKE"
+          $env:BETONG_SMOKE_BACKUP_ROOT=Join-Path $env:RUNNER_TEMP "BETONG_BACKUPS"
           Get-ChildItem dist/*.zip | ForEach-Object {
             $tmp=Join-Path $env:RUNNER_TEMP ("BETONG_REAL_"+[guid]::NewGuid().ToString('N'))
             Expand-Archive -LiteralPath $_.FullName -DestinationPath $tmp
@@ -73,15 +74,15 @@ jobs:
             1..4 | ForEach-Object { & cmd.exe /d /c $installer; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
             $plugin=Get-ChildItem $folder | Where-Object { $_.Extension -in @('.vst3','.clap') } | Select-Object -First 1
             $kind=$plugin.Extension.TrimStart('.').ToUpperInvariant()
-            $target=Join-Path (Join-Path $env:CommonProgramFiles $kind) $plugin.Name
+            $target=Join-Path (Join-Path $env:BETONG_SMOKE_PLUGIN_ROOT $kind) $plugin.Name
             $file=$plugin.FullName
             if ($plugin.PSIsContainer) { $file=Join-Path $file ("Contents/x86_64-win/"+$plugin.Name); $target=Join-Path $target ("Contents/x86_64-win/"+$plugin.Name) }
             if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath $target).Hash) { throw 'Installed binary hash mismatch' }
             $slug=if ($plugin.Name -like '* XL*') { 'BETONG_XL' } else { 'BETONG' }
-            $back=Join-Path $env:LOCALAPPDATA ("Phunkshunz/"+$slug+"/Backups/"+$kind)
+            $back=Join-Path $env:BETONG_SMOKE_BACKUP_ROOT ("Phunkshunz/"+$slug+"/Backups/"+$kind)
             if ((Get-ChildItem $back -Directory | Measure-Object).Count -ne 3) { throw 'Expected three distinct backups' }
           }
-          if (!(Test-Path "$env:CommonProgramFiles/VST3/BETONG.vst3") -or !(Test-Path "$env:CommonProgramFiles/VST3/BETONG XL.vst3") -or !(Test-Path "$env:CommonProgramFiles/CLAP/BETONG.clap") -or !(Test-Path "$env:CommonProgramFiles/CLAP/BETONG XL.clap")) { throw 'Missing installed files' }
+          if (!(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/VST3/BETONG.vst3") -or !(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/VST3/BETONG XL.vst3") -or !(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/CLAP/BETONG.clap") -or !(Test-Path "$env:BETONG_SMOKE_PLUGIN_ROOT/CLAP/BETONG XL.clap")) { throw 'Missing installed files' }
       - uses: actions/upload-artifact@v4
         with:
           name: BETONG-FORMATS-WIN-1.12.0

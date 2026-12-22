@@ -46,19 +46,21 @@ printf 'Installed {name}. Restart and rescan your DAW.\\n'
    primary=(f'Contents\\x86_64-win\\{dest.name}' if artifact.is_dir() else '')
    ps=f"""$ErrorActionPreference='Stop';
 $src=Join-Path $env:BETONG_INSTALL_SOURCE '{dest.name}';
-$root=Join-Path $env:CommonProgramFiles '{fmt}';
+$common=$env:CommonProgramFiles;$local=$env:LOCALAPPDATA;
+if($env:GITHUB_ACTIONS -eq 'true' -and $env:BETONG_SMOKE_PLUGIN_ROOT -and $env:BETONG_SMOKE_BACKUP_ROOT){{$common=$env:BETONG_SMOKE_PLUGIN_ROOT;$local=$env:BETONG_SMOKE_BACKUP_ROOT}};
+$root=Join-Path $common '{fmt}';
 $dest=Join-Path $root '{dest.name}';
 $nonce=[guid]::NewGuid().ToString('N');
 $stage=Join-Path $root ('.{slug}-stage-'+$nonce);
 $old=Join-Path $root ('.{slug}-old-'+$nonce);
-$back=Join-Path $env:LOCALAPPDATA ('Phunkshunz\\{slug}\\Backups\\{fmt}\\'+$nonce);
+$back=Join-Path $local ('Phunkshunz\\{slug}\\Backups\\{fmt}\\'+$nonce);
 $backPlugin=Join-Path $back '{dest.name}';
 $renamed=$false;$activated=$false;$installed=$false;
 function Retry([scriptblock]$Action,[string]$Label){{for($n=1;$n -le 6;$n++){{try{{& $Action;return}}catch{{if($n -eq 6){{throw}};Write-Warning ($Label+' retry '+$n+': '+$_.Exception.Message);Start-Sleep -Milliseconds (250*$n)}}}}}};
 function HashFile([string]$P){{$stream=[IO.File]::OpenRead($P);$sha=[Security.Cryptography.SHA256]::Create();try{{[Convert]::ToBase64String($sha.ComputeHash($stream))}}finally{{$stream.Dispose();$sha.Dispose()}}}};
 function Verify([string]$A,[string]$B){{if('{primary}' -ne ''){{$A=Join-Path $A '{primary}';$B=Join-Path $B '{primary}'}};if((HashFile $A) -ne (HashFile $B)){{throw 'Copied plugin hash does not match'}}}};
 try{{New-Item -ItemType Directory -Force -Path $root | Out-Null;
-Write-Host 'Staging and verifying plugin';Retry {{if(Test-Path -LiteralPath $stage){{Remove-Item -LiteralPath $stage -Recurse -Force}};Copy-Item -LiteralPath $src -Destination $stage -Recurse -Force}} 'Stage copy';Verify $src $stage;
+Write-Host ('Install folder: '+$root);Write-Host 'Staging and verifying plugin';Retry {{if(Test-Path -LiteralPath $stage){{Remove-Item -LiteralPath $stage -Recurse -Force}};Copy-Item -LiteralPath $src -Destination $stage -Recurse -Force}} 'Stage copy';Verify $src $stage;
 if(Test-Path -LiteralPath $dest){{Write-Host 'Backing up previous plugin';New-Item -ItemType Directory -Force -Path $back | Out-Null;Retry {{if(Test-Path -LiteralPath $backPlugin){{Remove-Item -LiteralPath $backPlugin -Recurse -Force}};Copy-Item -LiteralPath $dest -Destination $backPlugin -Recurse -Force}} 'Backup copy';Verify $dest $backPlugin;Retry {{Rename-Item -LiteralPath $dest -NewName (Split-Path -Leaf $old)}} 'Rename previous';$renamed=$true}};
 Write-Host 'Activating staged plugin';Retry {{Rename-Item -LiteralPath $stage -NewName '{dest.name}'}} 'Activate';$activated=$true;Verify $src $dest;$installed=$true;
 if($renamed){{try{{Retry {{Remove-Item -LiteralPath $old -Recurse -Force}} 'Clear previous staged copy'}}catch{{Write-Warning ('Previous copy retained outside plugin extension: '+$old)}}}};
