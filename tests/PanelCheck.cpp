@@ -88,8 +88,7 @@ static int hybridLoopProof(){
       }
       REQUIRE(count==1);
     }
-    p.setPlayHead(nullptr);std::cout<<"XL groove-lock delay: exact one 18ms-shifted event at 45 legal DAW loop wraps, all requested rate/block/bar combinations.
-";
+    p.setPlayHead(nullptr);std::cout<<"XL groove-lock delay: exact one 18ms-shifted event at 45 legal DAW loop wraps, all requested rate/block/bar combinations."<<std::endl;
   }
   return 0;
 }
@@ -121,7 +120,7 @@ static int factoryProof(){
     int samples=(int)std::round(48000.0*32*60/r.bpm);
     AudioBuffer<float> out(2,samples),b(2,512);MidiBuffer m;int pos=0;double sum=0;float pk=0;
     while(pos<samples){b.clear();m.clear();p.processBlock(b,m);const int n=std::min(512,samples-pos);for(int c=0;c<2;++c)for(int j=0;j<n;++j){float v=b.getSample(c,j);REQUIRE(std::isfinite(v));sum+=v*v;pk=std::max(pk,std::abs(v));out.setSample(c,pos+j,v);}pos+=n;}
-    p.internalPlay.store(false);
+    p.internalPlay.store(false);b.clear();m.clear();p.processBlock(b,m);
     const double rms=std::sqrt(sum/(samples*2));REQUIRE(pk>.08f&&pk<.99f&&rms>.015&&rms<.4);
     WavAudioFormat fmt;auto file=File::getCurrentWorkingDirectory().getChildFile(String(kIsXL?"BETONG_XL_":"BETONG_FREE_")+r.name+".wav");file.deleteFile();auto stream=file.createOutputStream();REQUIRE(stream);std::unique_ptr<AudioFormatWriter> wr(fmt.createWriterFor(stream.release(),48000,2,24,{},0));REQUIRE(wr&&wr->writeFromAudioSampleBuffer(out,0,samples));
     std::cout<<r.name<<" "<<r.bpm<<" bpm, "<<hitCount<<" pattern hits, peak "<<pk<<", RMS "<<rms<<std::endl;
