@@ -12,17 +12,17 @@ static bool wav(File f,float rate,float hz){WavAudioFormat fmt;auto out=f.create
 struct TestHost final : AudioPlayHead { PositionInfo pos; Optional<PositionInfo> getPosition() const override{return pos;} };
 static int loopTest(BetongProcessor& p,File tail){
  TestHost host;p.setPlayHead(&host);p.setParam("mOn",0);p.setParam("midiOut",2);p.setParam("midiMap",0);p.setParam("morph",0);p.setParam("seqMode",0);p.setParam("grid",1);p.setParam("swing",0);p.setParam("svaj",0);p.setParam("glitch",0);p.setParam("hammer",0);p.setParam("fill",0);p.fillHeld.store(false);REQUIRE(p.loadFileToPad(1,tail));
- Pattern pat{};for(auto& lane:pat.lanes){lane.mute=true;}auto& kick=pat.lanes[0];kick.mute=false;kick.pad=0;kick.length=16;kick.steps[0].on=true;p.setPattern(pat);
- for(double rate:{44100.,48000.,96000.})for(int block:{64,257,1024})for(int bars:{1,2,4,8,16}){
-  p.prepareToPlay(rate,block); const double start=8.0,end=start+4*bars,bpm=123.0,bps=bpm/(60*rate);const int split=block/2;
+ Pattern pat{};for(auto& lane:pat.lanes){lane.mute=true;}auto& kick=pat.lanes[0];kick.mute=false;kick.pad=0;kick.length=15;kick.steps[32%15].on=true;p.setPattern(pat);
+ for(double rate:{44100.,48000.,96000.})for(int block:{64,257,1024})for(int bars:{1,2,4,8,16})for(bool inside:{true,false}){
+  p.prepareToPlay(rate,block); const double start=8.0,end=start+4*bars,bpm=123.0,bps=bpm/(60*rate);const int split=inside?block/2:block;
   host.pos.setBpm(bpm);host.pos.setIsPlaying(true);host.pos.setIsLooping(true);host.pos.setLoopPoints(AudioPlayHead::LoopPoints{start,end});host.pos.setPpqPosition(end-split*bps);
-  AudioBuffer<float>b(2,block);MidiBuffer m;m.addEvent(MidiMessage::noteOn(1,37,.9f),0);p.processBlock(b,m);int ons=0;for(auto e:m)if(e.getMessage().isNoteOn()){++ons;REQUIRE(e.getMessage().getNoteNumber()==36&&std::abs(e.samplePosition-split)<=1);}REQUIRE(ons==1);REQUIRE(BetongTestAccess::unchokedPad(p,1));
-  host.pos.setPpqPosition(start+(block-split)*bps);m.clear();p.processBlock(b,m);for(auto e:m)REQUIRE(!e.getMessage().isNoteOn());REQUIRE(BetongTestAccess::unchokedPad(p,1));
+  AudioBuffer<float>b(2,block);MidiBuffer m;m.addEvent(MidiMessage::noteOn(1,37,.9f),0);p.processBlock(b,m);int ons=0;for(auto e:m)if(e.getMessage().isNoteOn()){++ons;REQUIRE(inside&&e.getMessage().getNoteNumber()==36&&std::abs(e.samplePosition-split)<=1);}REQUIRE(ons==(inside?1:0));REQUIRE(BetongTestAccess::unchokedPad(p,1));
+  host.pos.setPpqPosition(start+(block-split)*bps);m.clear();p.processBlock(b,m);ons=0;for(auto e:m)if(e.getMessage().isNoteOn()){++ons;REQUIRE(!inside&&e.getMessage().getNoteNumber()==36&&e.samplePosition<=1);}REQUIRE(ons==(inside?0:1)&&BetongTestAccess::unchokedPad(p,1));
   // Deliberate seek mid-loop: release the pending MIDI note and fade the old voice. A stop does not retrigger.
   host.pos.setPpqPosition(start+0.125);m.clear();p.processBlock(b,m);bool off=false;for(auto e:m){REQUIRE(!e.getMessage().isNoteOn());off|=e.getMessage().isNoteOff()&&e.getMessage().getNoteNumber()==36;}REQUIRE(off&&!BetongTestAccess::unchokedPad(p,1));
   host.pos.setIsPlaying(false);m.clear();p.processBlock(b,m);for(auto e:m)REQUIRE(!e.getMessage().isNoteOn());
  }
- p.setPlayHead(nullptr);p.setParam("grid",0);std::cout<<"DAW loop: 45 host PPQ wraps including in-block, 1/2/4/8/16 bars, 44.1/48/96 kHz, 64/257/1024, exact note-on and preserved live tail, deliberate seek MIDI release.\n";return 0;
+ p.setPlayHead(nullptr);p.setParam("grid",0);std::cout<<"DAW loop: 90 host PPQ wraps with non-dividing 15-step pattern, callback/in-block, 1/2/4/8/16 bars, 44.1/48/96 kHz, 64/257/1024, exact note-on and preserved live tail, deliberate seek MIDI release.\n";return 0;
 }
 int main(){
  ScopedJuceInitialiser_GUI gui;BetongProcessor p;REQUIRE(p.getBusCount(false)==(kIsXL?17:1));
