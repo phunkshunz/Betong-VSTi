@@ -314,6 +314,8 @@ private:
     double sr = 44100.0;
     int maxBlock = 512;
     double internalPpq = 0;
+    double expectedHostPpq = 0.0, hostLoopStart = 0.0, hostLoopEnd = 0.0;
+    bool expectedHostValid = false, hostLoopActive = false;
     bool wasInternal = false;
     std::atomic<float> sweepSmoothed { 0 };
 

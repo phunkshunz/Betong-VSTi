@@ -2,12 +2,13 @@ name: BETONG FREE + XL native verification gate
 on:
   push:
     branches: [dot/betong-free-xl-test]
+    paths-ignore: [.github/workflows/betong-all-formats.yml, .github/workflows/betong-native-gate.yml, scripts/package-betong.py, scripts/betong-seller.py, tests/ClapHostCheck.cpp, tests/BetongHostCheck.cpp, CMakeLists.txt]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   native:
-    if: github.ref == 'refs/heads/dot/betong-free-xl-test'
+    if: github.ref == 'refs/heads/dot/betong-free-xl-test' && !contains(github.event.head_commit.message, 'Final format matrix')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

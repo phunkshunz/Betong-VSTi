@@ -307,6 +307,7 @@ void BetongProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     maxBlock = juce::jmax (32, samplesPerBlock);
     midiOutBuf.ensureSize (4096);
     midiQueueN = 0;
+    expectedHostValid = false; hostLoopActive = false;
     for (auto& b : laneBufs) b.setSize (2, maxBlock);
     for(auto& b:directBufs)b.setSize(2,maxBlock);
     for(auto& c:directChains)c.prepare(sr,maxBlock);
@@ -963,7 +964,7 @@ void BetongProcessor::motorEvents (const SeqState& q, juce::int64 bar, int& roll
 void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
 {
     const double samplesPerBeat = sr * 60.0 / bpm;
-    const double ppqEnd = ppqStart + numSamples / samplesPerBeat;
+    const double ppqEnd = hostLoopActive ? juce::jmin(hostLoopEnd,ppqStart + numSamples / samplesPerBeat) : ppqStart + numSamples / samplesPerBeat;
     const float swing = pSwing->load();
     const bool fill = fillHeld.load() || pFill->load() > 0.5f;
     const float svaj = pSvaj->load();
@@ -972,7 +973,7 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
     const double ppqPerMs = bpm / 60000.0;
     const auto fk = readFric();
     // hur långt bakåt i tiden ett slag kan ha dragits in i det här blocket
-    const double maxShiftPpq = fk.any ? fk.maxMs * ppqPerMs + 0.125 + 0.35 : 0.0;
+    const double maxShiftPpq = (fk.any ? fk.maxMs * ppqPerMs + 0.125 + 0.35 : 0.0) + 0.20;
 
     bool anySolo = false;
     for (auto& l : audioPattern.lanes) anySolo |= l.solo;
@@ -1000,10 +1001,15 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
         const bool fillRoll = fill && li > 0 && lane.pad >= 4 && lane.pad <= 7;
         const bool fillDouble = fill && li > 0 && ! fillRoll;
 
-        const auto first = (juce::int64) std::floor ((ppqStart - maxShiftPpq) * spb) - 1;
-        const auto last = (juce::int64) std::floor (ppqEnd * spb) + 1; // +1: mikrotiming kan dra nästa slag hit
+        // The loop endpoints are musical phase boundaries, not engine restarts. Include shifted hits
+        // from neighbouring copies, but never schedule nominal events outside the active loop.
+        for (int copy=hostLoopActive?-1:0; copy<=(hostLoopActive?1:0); ++copy) {
+        const double shift=hostLoopActive?copy*(hostLoopEnd-hostLoopStart):0.0;
+        const auto first = (juce::int64) std::floor ((ppqStart - shift - maxShiftPpq) * spb) - 1;
+        const auto last = (juce::int64) std::floor ((ppqEnd - shift) * spb) + 1;
         for (auto n = juce::jmax ((juce::int64) 0, first); n <= last; ++n)
         {
+            if (hostLoopActive && ((double)n/spb < hostLoopStart-1e-8 || (double)n/spb >= hostLoopEnd-1e-8)) continue;
             Step st = effectiveStep (seq, li, n, 0);
             bool throwHit = false;
             if (laneMotor && ! motorStep (seq, li, n, spb, st, throwHit)) continue;   // motorn har tystat spåret just nu
@@ -1034,7 +1040,7 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
                     default: if (li > 0) continue; break;                     // tappat slag
                 }
             }
-            double t0 = (double) n / spb;
+            double t0 = (double) n / spb + shift;
             if (swingable && (n & 1)) t0 += sw * 0.5 / spb;
             float velMul = 1.0f;
             if (laneMotor)
@@ -1051,7 +1057,7 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
             {
                 // täta ratchets släpar också mer och mer
                 const double tk = t0 + (double) k / (spb * rat) + (k > 0 && ! grid ? fk.troghet * 4.0 * k * ppqPerMs : 0.0);
-                if (tk < ppqStart || tk >= ppqEnd) continue;
+                if (tk < ppqStart-1e-9 || tk >= ppqEnd-1e-9) continue;
                 if (st.prob < 100 && audioRng.nextInt (100) >= st.prob) continue;
                 int offset = juce::jlimit (0, numSamples - 1, (int) ((tk - ppqStart) * samplesPerBeat));
                 float gain = stepGain (st) * (k == 0 ? 1.0f : 0.85f) * velMul * fh.gain;
@@ -1085,13 +1091,14 @@ void BetongProcessor::runSequencer (int numSamples, double ppqStart, double bpm)
                 for (int b = 1; b <= fh.stutter; ++b)
                 {
                     tb += 0.1 * (1.0 - 0.18 * (b - 1));   // 1/32-kvintoler som tätnar
-                    if (tb < ppqStart || tb >= ppqEnd) continue;
+                    if (tb < ppqStart-1e-9 || tb >= ppqEnd-1e-9) continue;
                     const int off = juce::jlimit (0, numSamples - 1, (int) ((tb - ppqStart) * samplesPerBeat));
                     startVoice (lane.pad, li, stepGain (st) * velMul * fh.gain * std::pow (0.55f, (float) b), off, true,
                                 semiF, flags, 0.45f, juce::jmin (1.0f, 0.3f + 0.25f * (float) b));
                     if (b == 1) uiStut[(size_t) li].fetch_add (1);
                 }
             }
+        }
         }
     }
 }
@@ -1243,7 +1250,8 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
     // tempo och position
     double bpm = pBpm->load();
-    bool hostIsPlaying = false;
+    bool hostIsPlaying = false, hostPpqValid = false;
+    hostLoopActive = false;
     double ppq = 0.0;
     if (auto* ph = getPlayHead())
     {
@@ -1251,7 +1259,12 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         {
             if (auto b = pos->getBpm()) bpm = *b;
             hostIsPlaying = pos->getIsPlaying();
-            if (auto q = pos->getPpqPosition()) ppq = *q;
+            if (auto q = pos->getPpqPosition()) { ppq = *q; hostPpqValid = std::isfinite(ppq); if(!hostPpqValid)ppq=0.0; }
+            if (pos->getIsLooping()) if (auto lp = pos->getLoopPoints()) {
+                hostLoopStart = lp->ppqStart; hostLoopEnd = lp->ppqEnd;
+                hostLoopActive = hostPpqValid && std::isfinite(hostLoopStart) && std::isfinite(hostLoopEnd)
+                    && hostLoopEnd - hostLoopStart > 0.001 && ppq >= hostLoopStart - 0.001 && ppq <= hostLoopEnd + 0.001;
+            }
         }
     }
     bpm = juce::jlimit (30.0, 300.0, bpm);
@@ -1266,6 +1279,31 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     midiInMode.store (seqOff);
     midiNoteLen = juce::jmax (1, (int) (60.0 / bpm * sr / 8.0));   // en halv 16-del
     const double beatSec = 60.0 / bpm;
+    hostLoopActive = hostLoopActive && hostIsPlaying && !useInternal;
+    const double bps = 1.0 / (sr * beatSec);
+    const auto phase = [&](double q) {
+        if (!hostLoopActive) return q;
+        const double len = hostLoopEnd - hostLoopStart;
+        if (std::abs(q-hostLoopEnd) < bps*0.51 || std::abs(q-hostLoopStart)<bps*0.51) return hostLoopStart;
+        if (q < hostLoopStart) return q;
+        return hostLoopStart + std::fmod(q-hostLoopStart,len);
+    };
+    ppq = phase(ppq);
+    midiOutBuf.clear();
+    if (hostIsPlaying && hostPpqValid && expectedHostValid) {
+        const double difference = std::abs(ppq - expectedHostPpq);
+        const double distance = hostLoopActive ? juce::jmin(difference,std::abs(difference-(hostLoopEnd-hostLoopStart))) : difference;
+        if (distance > juce::jmax(3.0*bps,0.00001)) {
+            // Deliberate seek, not an ordinary DAW loop wrap. Preserve FX tails but release old hits and MIDI.
+            flushMidi(midiOutBuf,total,true);
+            for (auto& v : voices) if (v.s) {
+                if (v.delay > 0) v.s = nullptr;
+                else { v.releasing = true; v.fadeStep = 1.0f/(float)(0.004*sr); }
+            }
+        }
+    }
+    expectedHostValid = hostIsPlaying && hostPpqValid;
+    expectedHostPpq = phase(ppq + total*bps);
 
     // scenbyte: på nästa takt (4 taktslag) när det spelar, direkt annars
     if (const int q = queuedScene.load(); q >= 0)
@@ -1327,7 +1365,9 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     int done = 0;
     while (done < total)
     {
-        const int n = juce::jmin (maxBlock, total - done);
+        const double chunkPpq = phase(ppq + done*bps);
+        int n = juce::jmin (maxBlock,total-done);
+        if (hostLoopActive) n = juce::jmin(n,juce::jmax(1,juce::roundToInt((hostLoopEnd-chunkPpq)/bps)));
         for (auto& b : laneBufs) b.clear (0, n);
         laneTriggered.fill (false);
         laneTrigAmount.fill (0.0f);
@@ -1367,7 +1407,6 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
         if (sequencing && ! seqOff)
         {
-            const double chunkPpq = ppq + (double) done / (sr * beatSec);
             midiEmit = true; midiEmitBase = done;
             runSequencer (n, chunkPpq, bpm);
             midiEmit = false;
@@ -1381,7 +1420,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         float ubW = 0.0f;
         {
             const float ub = pUtbrott->load();
-            const double cPpq = ppq + (double) done / (sr * beatSec);
+            const double cPpq = chunkPpq;
             const auto k16 = (juce::int64) std::floor (cPpq * 4.0);
             if (k16 != ubK16)
             {
@@ -1413,7 +1452,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
         // motorn: var i låten vi är, och pumpen som duckas av kicken
         motor::Where mw;
-        const double chunkBar = (ppq + (double) done / (sr * beatSec)) / 4.0;
+        const double chunkBar = chunkPpq / 4.0;
         if (motorOn) mw = motor::locate (ms, chunkBar);
         const bool pumping = motorOn && ms.pump > 0.001f;
         if (pumping)
@@ -1661,7 +1700,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         if (pNav->load() > 0.5f && navReady.load())
         {
             auto* st = nav.state();
-            const double cPpq = ppq + (double) done / (sr * beatSec);
+            const double cPpq = chunkPpq;
             if (kickHitAt >= 0)
             {
                 navLastKick = cPpq + kickHitAt / (sr * beatSec);
@@ -1716,7 +1755,6 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     else motorLaneMask.store ((1<<kLanes)-1);
 
     // MIDI UT: bara sekvenserns slag går ut (inkommande MIDI ekas inte). Stannar transporten släpps alla toner.
-    midiOutBuf.clear();
     flushMidi (midiOutBuf, total, ! sequencing);
     midi.swapWith (midiOutBuf);
     for (size_t i=0;i<voices.size();++i) voiceUses[i].store(voices[i].s, std::memory_order_release);
@@ -2817,7 +2855,11 @@ juce::Result BetongProcessor::exportBank(const juce::File& dir) {
 }
 juce::Result BetongProcessor::importBank(const juce::File& dir) {
     auto manifest=dir.getChildFile("BETONG.xml");if(!manifest.existsAsFile()||manifest.isSymbolicLink()||manifest.getSize()>2*1024*1024)return juce::Result::fail("Invalid bank manifest.");
-    auto xml=juce::XmlDocument::parse(manifest);if(!xml)return juce::Result::fail("Invalid XML.");auto tree=juce::ValueTree::fromXml(*xml);
+    const auto manifestText=manifest.loadFileAsString();
+    // Portable banks are untrusted XML. Never resolve a DTD or external entity
+    // (JUCE XmlDocument(File) can resolve SYSTEM references from a FileInputSource).
+    if(manifestText.getNumBytesAsUTF8()>2*1024*1024||manifestText.containsIgnoreCase("<!DOCTYPE")||manifestText.containsIgnoreCase("<!ENTITY"))return juce::Result::fail("External XML definitions are not permitted in BETONG banks.");
+    auto xml=juce::XmlDocument::parse(manifestText);if(!xml)return juce::Result::fail("Invalid XML.");auto tree=juce::ValueTree::fromXml(*xml);
     if(!tree.hasType(apvts.state.getType())||tree.getChildWithName("PADS").getNumChildren()>kPads||tree.getChildWithName("PADS").getNumChildren()<16)return juce::Result::fail("Incorrect BETONG bank.");
     auto assets=dir.getChildFile("Samples");if(assets.isSymbolicLink())return juce::Result::fail("Invalid sample folder.");
     auto pads=tree.getChildWithName("PADS");for(int p=0;p<pads.getNumChildren();++p){auto pad=pads.getChild(p);if(pad.getNumChildren()>(kIsXL?3:0))return juce::Result::fail("Unsupported bank layers.");for(int layer=0;layer<=pad.getNumChildren();++layer){auto node=layer==0?pad:pad.getChild(layer-1);auto src=node.getProperty("source").toString();if(src.isEmpty())continue;

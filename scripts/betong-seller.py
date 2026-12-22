@@ -1,0 +1,22 @@
+import pathlib as P,zipfile,hashlib,shutil
+V='1.12.0'; root=P.Path('verified');out=P.Path('seller');out.mkdir(exist_ok=True)
+formats=['OSX_VST3','OSX_AU','OSX_CLAP','WIN_VST3','WIN_CLAP','LINUX_VST3','LINUX_CLAP']
+for slug in ('BETONG','BETONG_XL'):
+ expected=[f'{slug}_{V}_{fmt}.zip' for fmt in formats]
+ shots=sorted(P.Path('native-preview').glob(('BETONG_FREE' if slug=='BETONG' else 'BETONG_XL')+'-*.png'));assert shots
+ actual='BETONG' if slug=='BETONG' else 'BETONG XL'
+ desc=('BETONG is a free 16-pad, eight-track techno sampler with independent polyrhythm, four scenes, groove, loop slicing, library-driven kit randomization, performance FX and original factory audio.' if slug=='BETONG' else 'BETONG XL expands the sequencer to 16 tracks, 32 pads, 128 step pages and eight scenes. Four sample layers, velocity ranges, round robin and a mixer with 16 assignable stereo direct outputs provide extended production workflows. Existing XL licence required.')+'\nShared audio engine, portable preset banks, bilingual scalable B layout. Original audio library. Test candidate; physical DAW listening not yet certified.\n'
+ archive=out/f'{slug}_{V}_ALL_FORMATS.zip'
+ with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
+  for n in expected:
+   src=root/n;assert src.is_file() and src.stat().st_size<95_000_000
+   with zipfile.ZipFile(src) as inner:assert inner.testzip() is None
+   z.write(src,n)
+  z.writestr('README.txt',f'{actual} {V}: SELLER PACKAGE\nUpload the individual format ZIPs to Payhip. Customers extract their chosen ZIP once. PAYHIP and WEBB contain actual native editor images and English product descriptions. No licence keys included.\n')
+  for kind in ('PAYHIP','WEBB'):
+   z.writestr(f'{kind}/DESCRIPTION_EN.txt',desc)
+   for shot in shots:z.write(shot,f'{kind}/{shot.name}')
+ with zipfile.ZipFile(archive) as z:
+  assert z.testzip() is None and {n for n in z.namelist() if n.endswith('.zip')}==set(expected)
+  for n in expected:assert hashlib.sha256(z.read(n)).digest()==hashlib.sha256((root/n).read_bytes()).digest()
+ print(archive,archive.stat().st_size,hashlib.sha256(archive.read_bytes()).hexdigest())

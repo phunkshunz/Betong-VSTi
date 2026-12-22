@@ -76,7 +76,7 @@ SamplePtr BuiltInLibrary::get (const juce::String& name)
 SamplePtr loadSampleFile (const juce::File& file, juce::AudioFormatManager& formats)
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
-    if (reader == nullptr)
+    if (reader == nullptr || !std::isfinite(reader->sampleRate) || reader->sampleRate<8000.0 || reader->sampleRate>384000.0 || reader->numChannels==0)
         return nullptr;
 
     const auto maxLen = (juce::int64) (reader->sampleRate * 60.0);
@@ -89,7 +89,8 @@ SamplePtr loadSampleFile (const juce::File& file, juce::AudioFormatManager& form
     s->name = file.getFileNameWithoutExtension();
     s->source = file.getFullPathName();
     s->data.setSize ((int) juce::jmin (2u, reader->numChannels), len);
-    reader->read (&s->data, 0, len, 0, true, s->data.getNumChannels() > 1);
+    if(!reader->read(&s->data,0,len,0,true,s->data.getNumChannels()>1))return nullptr;
+    for(int c=0;c<s->data.getNumChannels();++c)for(int i=0;i<len;++i)if(!std::isfinite(s->data.getSample(c,i)))return nullptr;
     return s;
 }
 
