@@ -100,16 +100,25 @@ static int factoryProof(){
   for(auto& n:p.library().getNames()){REQUIRE(n.contains("RG"));auto snd=p.library().get(n);REQUIRE(snd&&snd->sampleRate==48000&&snd->data.getMagnitude(0,snd->data.getNumSamples())>.02f&&snd->data.getMagnitude(0,snd->data.getNumSamples())<.9f);}
   // Legacy exact IDs remain resolvable but hidden from browser.
   REQUIRE(!p.library().getNames().contains("K22_Grund_Techno_F")&&p.library().get("K22_Grund_Techno_F"));
-  struct Recipe { int kit,pattern,fx,bpm;const char* name; };
-  const Recipe recipes[]={{3,0,0,130,"DRY_FLOOR"},{5,24,1,124,"AFTERHOURS_CLOTH"},{13,13,1,132,"COUNTERWEIGHT"}};
+  REQUIRE(kNumKits==(kIsXL?28:8)&&kNumPatterns==(kIsXL?41:29)&&kNumFx==(kIsXL?12:8));
+  REQUIRE(p.library().getNames().size()==(kIsXL?140:108));
+  REQUIRE((p.library().get("KRGX01_Deep_Plunger")!=nullptr)==kIsXL);
+  struct Recipe { const char* kit;const char* pattern;const char* fx;int bpm;const char* name; };
+  const Recipe recipes[]={
+      {kIsXL?"Blue Hour":"Dust Loop",kIsXL?"Blue Hour Drift":"Afterhours Cloth","Pocket Echo",124,"ROMANIAN_LATE_POCKET"},
+      {kIsXL?"Thread Pocket":"Pocket Steel",kIsXL?"Thread Motif":"Late Pocket","Dry Reference",126,"HYPNOTIC_THREAD"},
+      {kIsXL?"Fivefold Loop":"Counterweight",kIsXL?"Fivefold Return":"Three Gears","Pocket Echo",130,"POLY_13_15_7"},
+      {kIsXL?"Deep Chamber":"Low Tunnel",kIsXL?"Echo Transit":"Tunnel Air",kIsXL?"Dub Chamber":"Soft Repeat",128,"DUB_SPACE"}};
+  auto find=[](auto& table,const char* name){int n=0;for(auto& x:table){if(String::fromUTF8(x.name)==name)return n;++n;}return -1;};
   for(auto& r:recipes){
-    p.applyKit(r.kit);p.applyPattern(r.pattern);p.applyFx(r.fx);
+    const int ki=find(kKits,r.kit),pi=find(kPatterns,r.pattern),fi=find(kFx,r.fx);REQUIRE(ki>=0&&pi>=0&&fi>=0);
+    p.applyKit(ki);p.applyPattern(pi);p.applyFx(fi);
     p.setParam("mOn",0);p.setParam("glitch",0);p.setParam("bpm",(float)r.bpm);p.setParam("seqMode",0);p.setParam("out",-3);
     auto pattern=p.getPattern();REQUIRE(pattern.lanes[0].length==16);
     for(int k=0;k<16;++k)REQUIRE(pattern.lanes[0].steps[k].on==(k%4==0));
-    int hitCount=0;for(auto& l:pattern.lanes)for(int k=0;k<l.length;++k)if(l.steps[k].on)++hitCount;REQUIRE(hitCount>=9&&hitCount<30);
+    float hitCount=0;for(auto& l:pattern.lanes)for(int k=0;k<l.length;++k)if(l.steps[k].on)hitCount+=16.f/l.length;REQUIRE(hitCount>=8&&hitCount<30);
     p.prepareToPlay(48000,512);p.internalPlay.store(true);
-    int samples=(int)std::round(48000.0*16*60/r.bpm);
+    int samples=(int)std::round(48000.0*32*60/r.bpm);
     AudioBuffer<float> out(2,samples),b(2,512);MidiBuffer m;int pos=0;double sum=0;float pk=0;
     while(pos<samples){b.clear();m.clear();p.processBlock(b,m);const int n=std::min(512,samples-pos);for(int c=0;c<2;++c)for(int j=0;j<n;++j){float v=b.getSample(c,j);REQUIRE(std::isfinite(v));sum+=v*v;pk=std::max(pk,std::abs(v));out.setSample(c,pos+j,v);}pos+=n;}
     p.internalPlay.store(false);

@@ -1,5 +1,8 @@
 #include "Library.h"
 #include "BinaryData.h"
+#if BETONG_XL
+#include "XLData.h"
+#endif
 
 namespace betong
 {
@@ -14,9 +17,20 @@ BuiltInLibrary::BuiltInLibrary()
         if (! file.endsWithIgnoreCase (".flac") && !file.endsWithIgnoreCase(".wav"))
             continue;
         const auto name = file.upToLastOccurrenceOf (".", false, false);
+        #if ! BETONG_XL
+        if(name.contains("RGX"))continue; // XL-only stock material is not a Free browser/source option.
+        #endif
         if (name.contains("RG") && file.endsWithIgnoreCase(".wav")) names.add (name);
         resourceFor[name] = res;
     }
+    #if BETONG_XL
+    for(int i=0;i<XLData::namedResourceListSize;++i){
+        const auto* res=XLData::namedResourceList[i];const juce::String file(XLData::getNamedResourceOriginalFilename(res));
+        if(!file.endsWithIgnoreCase(".wav"))continue;
+        const auto name=file.upToLastOccurrenceOf(".",false,false);
+        names.add(name);resourceFor[name]=res;
+    }
+    #endif
     names.sortNatural();
 }
 
@@ -53,7 +67,12 @@ SamplePtr BuiltInLibrary::get (const juce::String& name)
         return nullptr;
 
     int size = 0;
-    const char* data = BinaryData::getNamedResource (rit->second.toRawUTF8(), size);
+    const char* data = nullptr;
+    #if BETONG_XL
+    if(name.contains("RGX"))data=XLData::getNamedResource(rit->second.toRawUTF8(),size);
+    else
+    #endif
+        data=BinaryData::getNamedResource(rit->second.toRawUTF8(),size);
     if (data == nullptr || size <= 0)
         return nullptr;
 

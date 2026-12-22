@@ -64,7 +64,18 @@ if(NOT EXISTS "${REAL_GROOVES_STAMP}" OR "${CMAKE_CURRENT_SOURCE_DIR}/tools/make
     file(TOUCH "${REAL_GROOVES_STAMP}")
 endif()
 file(GLOB BETONG_REAL_SAMPLES "${BETONG_REAL_LIBRARY}/*.wav")
+file(GLOB BETONG_XL_SAMPLES "${BETONG_REAL_LIBRARY}/*RGX*.wav")
+list(REMOVE_ITEM BETONG_REAL_SAMPLES ${BETONG_XL_SAMPLES})
+list(LENGTH BETONG_REAL_SAMPLES CORE_COUNT)
+list(LENGTH BETONG_XL_SAMPLES XL_COUNT)
+if(NOT CORE_COUNT EQUAL 108 OR NOT XL_COUNT EQUAL 32)
+    message(FATAL_ERROR "Unexpected original palette inventory")
+endif()
 juce_add_binary_data(BetongData SOURCES ${BETONG_LIBRARY} ${BETONG_REAL_SAMPLES})
+if(BETONG_BUILD_XL)
+    # Paid original PCM assets are physically absent from the FREE binary.
+    juce_add_binary_data(BetongXLData NAMESPACE XLData HEADER_NAME XLData.h SOURCES ${BETONG_XL_SAMPLES})
+endif()
 
 function(betong_add_machine target product code bundle about tagline pattern)
     # Linux: bygg även LV2
@@ -109,7 +120,7 @@ function(betong_add_machine target product code bundle about tagline pattern)
 
     if(target STREQUAL "BetongXL")
         target_compile_definitions(${target} PUBLIC BETONG_XL=1)
-        target_link_libraries(${target} PRIVATE juce::juce_cryptography)
+        target_link_libraries(${target} PRIVATE juce::juce_cryptography BetongXLData)
     endif()
     if(BETONG_CLAP)
         clap_juce_extensions_plugin(TARGET ${target} CLAP_ID "${bundle}" CLAP_FEATURES instrument drum sampler stereo)

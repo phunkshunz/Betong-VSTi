@@ -80,3 +80,51 @@ def synth(cat,j,n):
 for cat, names, peak in PALETTE:
     for j,n in enumerate(names):synth(cat,j,f"{cat}RG{j+1:02d}_{n}")
 print(sum(len(x[1]) for x in PALETTE),'original PCM24 one-shots')
+
+# XL-only original extension; core approved sample files above are bit-identical.
+XL_PALETTE=[
+("K",["Deep_Plunger","Short_Piston","Heavy_Impact","Low_Rubber"],.78),
+("H",["Closed_Thin_Plate","Closed_Soft_Bronze","Closed_Hollow_Lid","Closed_Dry_Dust","Open_Filtered","Open_Chain","Shaker_Glass","Shaker_Cloth"],.24),
+("C",["Clap_Dry_Wire","Clap_Soft_Room","Rim_Bent","Snare_Wood"],.42),
+("P",["Skin_Damped","Skin_Warm","Rubber_Body","Hollow_Cylinder","Pipe_Resonance","Shell_Short","Spring_Dry","Snap_Tight","Reed_Hollow","Valve_Soft","Metal_Tick","Brush_Cloth"],.37),
+("S",["Muted_Suspended","Deep_Dub_Fifth"],.31),
+("L",["Tuned_Modal","Soft_Resonant"],.29)]
+def synth_xl(cat,j,name,peak):
+    rng=random.Random(93411+sum(map(ord,cat))*89+j*193)
+    length={"K":.54,"H":.40 if 4<=j<6 else .19,"C":.32,"P":.43,"S":.64,"L":.42}[cat]
+    a=[];phase=lp=band=lp2=0.
+    # Independent material spectra/temporal responses, not merely pitch variants.
+    cut=[3200,5500,2400,6800,3900,7500,4300,2700][j%8]
+    c=1-math.exp(-TAU*cut/S);c2=1-math.exp(-TAU*min(11000,cut*1.6)/S);cb=1-math.exp(-TAU*280/S)
+    for i in range(round(S*length)):
+        t=i/S;n=rng.uniform(-1,1);lp+=c*(n-lp);lp2+=c2*(lp-lp2);band+=cb*(lp2-band);hi=lp2-band
+        if cat=="K":
+            base=[44.5,58.4,49.5,46.8][j];dt=[.165,.064,.110,.138][j];impact=[.05,.14,.12,.04][j]
+            phase+=TAU*(base+(100+35*j)*math.exp(-t/[.018,.006,.008,.022][j]))/S
+            v=math.sin(phase)*math.exp(-t/dt)+[.09,.06,.26,.12][j]*math.sin(phase*2)*math.exp(-t/.037)+impact*hi*math.exp(-t/.009)
+        elif cat=="H":
+            ratios=[(3500,5190,7600,10980),(2200,4173,6190,8500),(1800,3900,6400,9010),(3200,5210,8230,11030),(2700,4100,7000,10100),(3000,5110,8100,11500),(4100,6100,9100,13100),(1700,3900,6100,8900)][j]
+            metal=sum(math.sin(TAU*f*t+q*.87) for q,f in enumerate(ratios))/4
+            d=[.013,.026,.037,.018,.116,.085,.044,.038][j]
+            mix=[.60,.28,.58,.10,.25,.64,.20,.05][j]
+            v=(metal*mix+hi*(1-mix))*math.exp(-t/d)
+            if j>=6:v*=.38+.62*math.sin(TAU*[19,27][j-6]*t)**2
+        elif cat=="C":
+            if j<2:
+                v=sum((.65*hi+.35*lp)*math.exp(-(t-o)/(.011+.006*j)) for o in (0,.014,.026) if t>=o)+.18*lp*math.exp(-t/.13)
+            elif j==2:v=.62*math.sin(TAU*530*t)*math.exp(-t/.018)+.20*math.sin(TAU*951*t)*math.exp(-t/.021)+.4*hi*math.exp(-t/.013)
+            else:v=.48*math.sin(TAU*172*t)*math.exp(-t/.057)+.65*hi*math.exp(-t/.074)
+        elif cat=="P":
+            modes=[(106,186,259),(142,234,342),(98,151,248),(205,369,602),(320,529,899),(451,713,1130),(293,692,1277),(619,1030,1800),(286,479,770),(166,273,529),(876,1371,2731),(587,1160,1922)][j]
+            dec=[.084,.108,.059,.053,.040,.026,.061,.014,.065,.037,.019,.027][j]
+            body=sum(math.sin(TAU*f*t+0.12*k)*[1,.49,.21][k]*math.exp(-t/(dec/(1+.24*k))) for k,f in enumerate(modes))
+            v=body*.74+hi*[.16,.22,.11,.34,.43,.57,.45,.75,.22,.38,.53,.85][j]*math.exp(-t/.015)
+            if j==11:v=.3*body+.85*hi*math.exp(-t/.038)
+        else:
+            f=87.3*(1+.122*j);ratios=(1,1.33484,1.498307) if j==0 else (1,1.498307,2.0)
+            v=sum((math.sin(TAU*f*r*t)+.18*math.sin(TAU*f*r*2.0*t))*math.exp(-t/(.08+.02*j)) for r in ratios)/len(ratios)
+        a.append(v)
+    write(name,a,peak)
+for cat,names,peak in XL_PALETTE:
+    for j,n in enumerate(names):synth_xl(cat,j,f"{cat}RGX{j+1:02d}_{n}",peak)
+print(sum(len(x[1]) for x in XL_PALETTE),'additional original XL material voices')

@@ -2260,7 +2260,7 @@ void BetongProcessor::applyKit (int index)
     }
     // XL polymetric factory kits also demonstrate the actual hybrid engine:
     // stock kick/body, metal top and skin accents, restrained parallel blends.
-    if constexpr(kIsXL)if(juce::String::fromUTF8(kKits[index].group?kKits[index].group:"").containsIgnoreCase("Polyrhythm"))for(int p=0;p<kPads;++p){
+    if constexpr(kIsXL)if(juce::String::fromUTF8(kKits[index].group?kKits[index].group:"").containsIgnoreCase("Polyrhythm")||juce::String::fromUTF8(kKits[index].group?kKits[index].group:"").containsIgnoreCase("Hybrid"))for(int p=0;p<kPads;++p){
         const int role=p%16;int mode=role==0?4:role==2||role==3?5:role==8||role==9?6:0;
         if(!mode)continue;
         setParam(padId(p,"sourceMode"),float(mode));setParam(padId(p,"hybridMix"),role==0?.18f:.25f);
@@ -2345,7 +2345,7 @@ void BetongProcessor::applyPattern (int index)
             }
         }
     }
-    if constexpr(kIsXL)if(juce::String::fromUTF8(pr.group?pr.group:"").containsIgnoreCase("Polyrhythm")){
+    if constexpr(kIsXL)if(juce::String::fromUTF8(pr.group?pr.group:"").containsIgnoreCase("Polyrhythm")||juce::String::fromUTF8(pr.group?pr.group:"").containsIgnoreCase("Romanian")){
         for(int li=1;li<kLanes;++li){auto& lane=p.lanes[(size_t)li];if(lane.lock)continue;
             lane.timingProfile=li%3+2;
             for(int step=0;step<lane.length;++step)if(lane.steps[(size_t)step].on&&step%3==1){auto& st=lane.steps[(size_t)step];st.toneLock=65;st.decayLock=82;st.grooveLock=35;}
