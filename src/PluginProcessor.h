@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <deque>
 #include "Dsp.h"
+#include "PitchInterpolation.h"
 #include "Pattern.h"
 #include "Motor.h"
 #include "Library.h"
@@ -98,10 +99,29 @@ public:
     void polyLengths();     // POLY: 16, 15, 13, 11 per roll
 
     // Pads
-    struct PadInfo { betong::SamplePtr sample; int start = 0, end = 0; };
+    struct PadInfo { betong::SamplePtr sample; int start = 0, end = 0; juce::String missing; };
     PadInfo getPad (int pad) const;
     void setPad (int pad, betong::SamplePtr s, int start = -1, int end = -1);
     void setPadRange (int pad, int start, int end);
+    PadInfo getPadLayer(int pad,int layer) const;
+    void setPadLayer(int pad,int layer,betong::SamplePtr sample,int start=-1,int end=-1);
+    int editLayer=0; // UI-only selected layer
+    int layerMode(int pad) const {return betong::kIsXL?(int)getParam(padId(pad,"layerMode")):0;}
+
+    bool stepPad (int pad, int direction);
+    bool isPadLocked (int pad) const;
+    void togglePadLock (int pad);
+    void toggleSampleFavourite (int pad);
+    bool isSampleFavourite (int pad) const;
+    static constexpr int kDirectOutputs = betong::kIsXL ? 16 : 0;
+    int getPadOutput(int pad) const { return (int)getParam(padId(pad,"output")); }
+    void setPadOutput(int pad,int out) { if(betong::kIsXL)setParam(padId(pad,"output"),(float)juce::jlimit(0,kDirectOutputs,out)); }
+
+    void setSamplePool (int pool) { samplePool = juce::jlimit (0, 2, pool); }
+    int getSamplePool() const { return samplePool; }
+    juce::Result exportBank (const juce::File& dir);
+    juce::Result importBank (const juce::File& dir);
+
     bool loadFileToPad (int pad, const juce::File& file);
     void loadBuiltInToPad (int pad, const juce::String& name);
     int chopToPads (int sourcePad, int mode, float sensitivity); // returnerar antal bitar
@@ -130,6 +150,11 @@ public:
     std::atomic<int> stateVersion { 0 }; // ökar när något stort ändras, så GUI:t ritar om
 
     int selectedPad = 0, selectedLane = 0;
+    int laneBank=0, stepBank=0, padBank=0;bool showAllXL=false;
+    bool licenceUnlocked()const{return !betong::kIsXL || xlUnlocked.load();}
+    bool activateXL(const juce::String& key);
+    void forgetXL();
+
 
     // Egna sample-mappar (sparas globalt för alla projekt)
     juce::StringArray getSampleFolders() const;
@@ -149,13 +174,15 @@ public:
     std::atomic<float> motorEnergy { 0.0f };
     std::atomic<double> motorBar { 0.0 };
     std::atomic<int> motorSection { 0 };
-    std::atomic<int> motorLaneMask { 0xFF };   // bit per spår: spelar enligt motorn
+    std::atomic<int> motorLaneMask { (1<<betong::kLanes)-1 };   // bit per spår: spelar enligt motorn
 
     std::atomic<bool> internalPlay { false };
     std::atomic<bool> hostPlaying { false };
     std::atomic<double> currentBpm { 130.0 };
 
 private:
+    friend struct BetongTestAccess;
+    std::atomic<bool> xlUnlocked{false};
     void timerCallback() override;
     void pushUndo();
     juce::ValueTree buildState();
@@ -166,7 +193,7 @@ private:
     {
         const betong::Sample* s = nullptr;
         double pos = 0, inc = 1;
-        int start = 0, end = 0, delay = 0, lane = 0, pad = 0;
+        int start = 0, end = 0, delay = 0, lane = 0, pad = 0, route = 0, pitchBand = -1;
         float gain = 1, gl = 1, gr = 1, amp = 1, decayCoef = 1, fade = 1, fadeStep = 0;
         bool releasing = false;
         int64_t samplesLeft = 0;
@@ -217,7 +244,7 @@ private:
         mutable std::array<betong::Lane, betong::kLanes> evoLanes {};
         mutable std::array<juce::int64, betong::kLanes> evoBars {};
         mutable juce::int64 maskBar = 0, eventBar = 0;
-        mutable int maskCache = 0xFF, rollCache = -1, throwCache = -1;
+        mutable int maskCache = (1<<betong::kLanes)-1, rollCache = -1, throwCache = -1;
         void resetCaches()
         {
             evoBars.fill (std::numeric_limits<juce::int64>::min());
@@ -229,12 +256,32 @@ private:
     std::array<betong::Pattern, betong::kScenes>& audioScenes = seq.scenes;
     std::atomic<int> scene { 0 }, queuedScene { -1 };
 
-    struct PadSlot { std::atomic<const betong::Sample*> sample { nullptr }; std::atomic<int> start { 0 }, end { 0 }; };
-    std::array<PadSlot, betong::kPads> padSlots;
-    std::array<betong::SamplePtr, betong::kPads> padOwners;               // meddelandetråden äger
-    std::vector<std::pair<betong::SamplePtr, juce::uint32>> graveyard;    // gamla ljud som kan spelas klart
-
+    // Coherent descriptors are copied under a nonblocking audio-side try-lock.
+    // Owners stay on the control thread, retired samples live until neither the
+    // block snapshot nor any active voice references them (even if DAW suspends).
+    struct RawPad { const betong::Sample* sample = nullptr; int start = 0, end = 0; };
+    mutable juce::SpinLock padLock;
+    std::array<PadInfo, betong::kPads> padOwners {};
+    std::array<RawPad, betong::kPads> audioPads {};
+    std::array<std::array<PadInfo,3>,betong::kIsXL?betong::kPads:0> extraLayers {};
+    std::array<std::array<RawPad,3>,betong::kIsXL?betong::kPads:0> audioLayers {};
+    std::array<unsigned,betong::kPads> roundRobin {};
+    std::array<std::atomic<float>*,betong::kPads> layerModes {};
+    std::array<std::array<std::atomic<float>*,4>,betong::kPads> layerLo{},layerHi{};
+    std::array<std::atomic<const betong::Sample*>, 48> voiceUses {};
+    std::vector<betong::SamplePtr> graveyard;
+    std::array<bool, betong::kPads> padLocks {};
+    int samplePool = 2; // factory / user / mixed; defaults to factory if no imports
+    juce::StringArray sampleFavourites;
+    std::atomic<bool> modernQuality { true };
     std::array<Voice, 48> voices;
+    betong::PitchTable pitchTable;
+    std::array<juce::AudioBuffer<float>,betong::kIsXL?betong::kPads:0> directBufs;
+    std::array<betong::LaneChain,betong::kIsXL?betong::kPads:0> directChains;
+    std::array<bool,betong::kPads> directHit {};
+    std::array<int,betong::kPads> directRoute {};
+    std::array<bool,kDirectOutputs> directEnabled {};
+    std::array<std::atomic<float>*,betong::kPads> padOutputParam {};
     juce::AbstractFifo padFifo { 64 };
     std::array<int, 64> padFifoData {};
 
@@ -249,13 +296,15 @@ private:
     betong::Stutter stutter;
     // BETONG 3: FÅNGA-bandet, LIV, UTBROTT och NAV
     juce::AudioBuffer<float> fangaRing; int fangaPos = 0; juce::int64 fangaWritten = 0; double fangaBeatSec = 0.5;
-    std::array<float, 8> livOct {}, livSend {}, livDrive {}, livTgtOct {}, livTgtSend {}, livTgtDrive {};
+    std::array<float, betong::kLanes> livOct {}, livSend {}, livDrive {}, livTgtOct {}, livTgtSend {}, livTgtDrive {};
     juce::int64 livBar = std::numeric_limits<juce::int64>::min();
     juce::int64 ubK16 = std::numeric_limits<juce::int64>::min();
     int ubLeft = 0, ubLen = 1, ubType = 0, ubLane = 1; float ubDepth = 0.0f;
     mh::Nav nav; bool navTried = false; std::atomic<bool> navReady { false }; double navLastKick = -1.0; float navKickEnv = 0.0f;
     std::atomic<float>* pLiv = nullptr; std::atomic<float>* pUtbrott = nullptr; std::atomic<float>* pNav = nullptr;
     betong::Svf masterSvf[2];
+    betong::SmoothSaturation masterClip[2], masterGlue[2];
+    betong::StageMatch glueMatch;
     betong::OnePole sideLp;
     float mHoldL = 0, mHoldR = 0, mHoldCount = 0;
     juce::Random audioRng;

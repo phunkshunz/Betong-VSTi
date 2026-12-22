@@ -46,7 +46,7 @@ SamplePtr BuiltInLibrary::get (const juce::String& name)
 {
     const juce::ScopedLock sl (lock);
     if (auto it = cache.find (name); it != cache.end())
-        return it->second;
+        if (auto held=it->second.lock()) return held;
 
     auto rit = resourceFor.find (name);
     if (rit == resourceFor.end())

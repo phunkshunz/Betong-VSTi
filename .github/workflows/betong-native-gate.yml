@@ -1,0 +1,26 @@
+name: BETONG FREE + XL native verification gate
+on:
+  push:
+    branches: [dot/betong-free-xl-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/betong-free-xl-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libjack-jackd2-dev ladspa-sdk libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev xvfb xauth
+      - run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DBETONG_BUILD_XL=ON -DBETONG_CLAP=OFF
+      - run: cmake --build build --config Release --target TelePanelCheck BetongXLPanelCheck -j 3
+      - name: Native GUI, real DSP, portable bank and direct output validation
+        run: |
+          xvfb-run -a ./build/TelePanelCheck
+          xvfb-run -a ./build/BetongXLPanelCheck
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BETONG-native-1.12.0
+          path: BETONG*.png
+          if-no-files-found: error

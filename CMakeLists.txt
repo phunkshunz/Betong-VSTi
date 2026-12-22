@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(BETONG VERSION 1.11.1)
+project(BETONG VERSION 1.12.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,6 +33,16 @@ FetchContent_MakeAvailable(JUCE)
 # tools/check_machines.py kontrollerar allt detta, och körs av bygget.
 set(BETONG_MACHINES
     "Betong|BETONG|Btng|com.phunkshunz.betong|techno-sampler|TECHNO SAMPLER|Grund 130")
+option(BETONG_BUILD_XL "Build separately licensed BETONG XL" OFF)
+if(BETONG_BUILD_XL)
+    list(APPEND BETONG_MACHINES "BetongXL|BETONG XL|Btxl|com.phunkshunz.betongxl|expanded techno-sampler|TECHNO SAMPLER XL|Grund 130")
+endif()
+option(BETONG_CLAP "Build native CLAP" ON)
+if(BETONG_CLAP)
+    set(CLAP_JUCE_EXTENSIONS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(clapjuce GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git GIT_TAG cacbc07d54a86f35c2c4430ab37cdb57b6b746da GIT_SUBMODULES_RECURSE TRUE)
+    FetchContent_MakeAvailable(clapjuce)
+endif()
 
 if(APPLE)
     set(BETONG_PLUGIN_FORMATS VST3 AU Standalone)
@@ -51,7 +61,7 @@ function(betong_add_machine target product code bundle about tagline pattern)
         set(PHZ_EXTRA_FORMATS LV2)
     endif()
     juce_add_plugin(${target}
-        COMPANY_NAME "Phunkshunz"
+        COMPANY_NAME "Phunkshunz Audio"
         PRODUCT_NAME "${product}"
         BUNDLE_ID "${bundle}"
         PLUGIN_MANUFACTURER_CODE Phnk
@@ -85,6 +95,13 @@ function(betong_add_machine target product code bundle about tagline pattern)
             BETONG_TAGLINE="${tagline}"
             BETONG_DEFAULT_PATTERN="${pattern}")
 
+    if(target STREQUAL "BetongXL")
+        target_compile_definitions(${target} PUBLIC BETONG_XL=1)
+        target_link_libraries(${target} PRIVATE juce::juce_cryptography)
+    endif()
+    if(BETONG_CLAP)
+        clap_juce_extensions_plugin(TARGET ${target} CLAP_ID "${bundle}" CLAP_FEATURES instrument drum sampler stereo)
+    endif()
     target_link_libraries(${target}
         PRIVATE
             BetongData
@@ -113,6 +130,9 @@ endforeach()
 if(MSVC)
     if(TARGET Betong)
         target_compile_options(Betong PRIVATE /utf-8 /bigobj)
+        if(TARGET BetongXL)
+          target_compile_options(BetongXL PRIVATE /utf-8 /bigobj)
+        endif()
     endif()
     if(TARGET Smidet)
         target_compile_options(Smidet PRIVATE /utf-8 /bigobj)
@@ -149,3 +169,10 @@ add_executable(TelePanelCheck EXCLUDE_FROM_ALL tests/PanelCheck.cpp)
 target_include_directories(TelePanelCheck PRIVATE $<TARGET_PROPERTY:Betong,INCLUDE_DIRECTORIES>)
 target_compile_definitions(TelePanelCheck PRIVATE JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1)
 target_link_libraries(TelePanelCheck PRIVATE Betong)
+
+if(BETONG_BUILD_XL)
+  add_executable(BetongXLPanelCheck EXCLUDE_FROM_ALL tests/PanelCheck.cpp)
+  target_include_directories(BetongXLPanelCheck PRIVATE $<TARGET_PROPERTY:BetongXL,INCLUDE_DIRECTORIES>)
+  target_compile_definitions(BetongXLPanelCheck PRIVATE BETONG_XL=1 JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 BETONG_PRODUCT_NAME="BETONG XL")
+  target_link_libraries(BetongXLPanelCheck PRIVATE BetongXL)
+endif()

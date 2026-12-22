@@ -5,10 +5,14 @@
 
 namespace betong
 {
-constexpr int kLanes = 8;
-constexpr int kMaxSteps = 32;
-constexpr int kPads = 16;
-constexpr int kScenes = 4;
+#ifndef BETONG_XL
+#define BETONG_XL 0
+#endif
+constexpr bool kIsXL=BETONG_XL!=0;
+constexpr int kLanes=kIsXL?16:8;
+constexpr int kMaxSteps=kIsXL?128:32;
+constexpr int kPads=kIsXL?32:16;
+constexpr int kScenes=kIsXL?8:4;
 
 // Takter per spår: steg per taktslag (fjärdedel). 5 och 7 ger kvintoler och septoler.
 struct RateInfo { const char* name; int stepsPerBeat; };
@@ -146,23 +150,12 @@ inline void applyLife (Lane& L, juce::int64 bar)
     if (L.life <= LifeOff || L.life >= kNumLife) return;
     if (L.euclid) { applyEuclid (L); L.euclid = false; }
     const int len = juce::jlimit (1, kMaxSteps, L.length);
-    juce::uint32 base = 0;
-    int firstSemi = 0; bool found = false;
-    for (int i = 0; i < len; ++i)
-        if (L.steps[(size_t) i].on)
-        {
-            base |= 1u << i;
-            if (! found) { firstSemi = L.steps[(size_t) i].semi; found = true; }
-        }
-    if (base == 0) return;
-    const auto row = lifeRow (base, len, L.life, bar);
-    for (int i = 0; i < len; ++i)
-    {
-        auto& s = L.steps[(size_t) i];
-        const bool alive = (row >> i) & 1u;
-        if (alive && ! s.on) { s = Step {}; s.on = true; s.ghost = true; s.semi = (int8_t) firstSemi; }
-        else if (! alive) s.on = false;
-    }
+    std::array<bool,kMaxSteps> base{},row{},next{};int firstSemi=0;bool found=false;
+    for(int i=0;i<len;++i)if(L.steps[(size_t)i].on){base[(size_t)i]=true;if(!found){firstSemi=L.steps[(size_t)i].semi;found=true;}}if(!found)return;row=base;
+    int generation=(int)(((bar%16)+16)%16);auto wrap=[&](int i){return ((i%len)+len)%len;};
+    for(int g=0;g<generation;++g){int count=0;for(int i=0;i<len;++i){const int l=row[(size_t)wrap(i-1)],c=row[(size_t)i],r=row[(size_t)wrap(i+1)];bool v=false;if(L.life==LifePuls)v=l^r;else if(L.life==LifeKaos)v=l^(c|r);else{int n=l+r+row[(size_t)wrap(i-2)]+row[(size_t)wrap(i+2)];v=c?(n==2||n==4):(n==2||n==3);}next[(size_t)i]=v;count+=v;}row=(count==0||count==len)?base:next;}
+    for(int i=0;i<len;++i){auto& st=L.steps[(size_t)i];if(row[(size_t)i]&&!st.on){st=Step{};st.on=true;st.ghost=true;st.semi=(int8_t)firstSemi;}else if(!row[(size_t)i])st.on=false;}
+
 }
 
 // Morf: stegen glider över mot ett annat spår (samma spår i en annan scen). Varje steg har

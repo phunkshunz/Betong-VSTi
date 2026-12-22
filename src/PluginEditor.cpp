@@ -24,7 +24,7 @@ juce::String upper (const juce::String& t)
 juce::String padName (BetongProcessor& p, int pad)
 {
     auto info = p.getPad (pad);
-    return info.sample ? info.sample->name : utf8 ("Tom");
+    return info.sample ? info.sample->name : (!info.missing.isEmpty()?utf8("Saknas")+": "+juce::File(info.missing).getFileNameWithoutExtension():utf8("Tom"));
 }
 
 void styleIncDec (juce::Slider& s)
@@ -40,22 +40,20 @@ void styleIncDec (juce::Slider& s)
 //==============================================================================
 void DiceButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
-    auto r = getLocalBounds().toFloat().reduced (0.5f);
-    auto bg = solid ? sodium : raised;
-    if (down) bg = bg.brighter (0.15f); else if (over) bg = bg.brighter (0.07f);
-    g.setColour (bg); g.fillRoundedRectangle (r, 4.0f);
-    g.setColour (sodium); g.drawRoundedRectangle (r, 4.0f, 1.0f);
-
-    const auto fg = solid ? ground : sodium;
-    auto icon = r.removeFromLeft (r.getHeight() * 0.9f).reduced (r.getHeight() * 0.25f);
-    g.setColour (fg);
-    g.drawRoundedRectangle (icon, 2.5f, 1.4f);
-    const float d = icon.getWidth() * 0.16f;
-    for (auto pt : { icon.getCentre(), icon.getTopLeft() + juce::Point<float> (icon.getWidth() * 0.28f, icon.getHeight() * 0.28f),
-                     icon.getBottomRight() - juce::Point<float> (icon.getWidth() * 0.28f, icon.getHeight() * 0.28f) })
-        g.fillEllipse (juce::Rectangle<float> (d, d).withCentre (pt));
-    g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-    g.drawText (getName(), r.withTrimmedRight (4), juce::Justification::centredLeft, false);
+    using namespace juce;
+    auto r=getLocalBounds().toFloat().reduced(1);
+    Colour top=over?Colour(0xff5d5145):Colour(0xff423a32);
+    if(down)top=tema::accent;
+    g.setGradientFill(ColourGradient(top,r.getX(),r.getY(),Colour(0xff201f20),r.getX(),r.getBottom(),false));g.fillRoundedRectangle(r,4);
+    g.setColour(Colour(0xff171719));g.drawRoundedRectangle(r,4,1);
+    const bool whole=getName().isNotEmpty();
+    const float d=jmin(17.f,r.getHeight()-2.f);
+    auto icon=(whole?r.removeFromLeft(27.f):r).withSizeKeepingCentre(d,d);
+    g.setColour(Colour(0xffe7d2a7));g.fillRoundedRectangle(icon,3);
+    g.setColour(tema::accent.darker(.65f));g.drawRoundedRectangle(icon,3,1);
+    auto dot=[&](float x,float y){g.fillEllipse(icon.getX()+x*d-d*.094f,icon.getY()+y*d-d*.094f,d*.188f,d*.188f);};
+    dot(.24f,.24f);dot(.76f,.24f);dot(.5f,.5f);dot(.24f,.76f);dot(.76f,.76f);
+    if(whole){g.setColour(tema::paperHi);g.setFont(FontOptions(12,Font::bold));g.drawFittedText(sprak::tr(getName()),r.toNearestInt(),Justification::centred,1,.75f);}
 }
 
 //==============================================================================
@@ -86,11 +84,11 @@ void WaveView::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xff181813));
     g.fillRoundedRectangle (getLocalBounds().toFloat(), 3.0f);
 
-    auto info = proc.getPad (proc.selectedPad);
+    auto info = proc.getPadLayer(proc.selectedPad,proc.editLayer);
     if (! info.sample)
     {
         g.setColour (muted); g.setFont (juce::FontOptions (12.0f));
-        g.drawText (utf8 ("Dra in ett ljud här, eller välj i biblioteket"), getLocalBounds(), juce::Justification::centred);
+        g.drawText (info.missing.isNotEmpty()?utf8("Saknas")+": "+juce::File(info.missing).getFileName():utf8 ("Dra in ett ljud här, eller välj i biblioteket"), getLocalBounds(), juce::Justification::centred);
         return;
     }
     if (peaksFor != info.sample.get() || (int) peaks.size() != getWidth()) rebuildPeaks (*info.sample);
@@ -126,7 +124,7 @@ void WaveView::paint (juce::Graphics& g)
 
 void WaveView::mouseMove (const juce::MouseEvent& e)
 {
-    auto info = proc.getPad (proc.selectedPad);
+    auto info = proc.getPadLayer(proc.selectedPad,proc.editLayer);
     if (! info.sample) return;
     const int len = info.sample->data.getNumSamples();
     const bool near = std::abs (e.position.x - xForSample (info.start, len)) < 6 || std::abs (e.position.x - xForSample (info.end, len)) < 6;
@@ -135,7 +133,7 @@ void WaveView::mouseMove (const juce::MouseEvent& e)
 
 void WaveView::mouseDown (const juce::MouseEvent& e)
 {
-    auto info = proc.getPad (proc.selectedPad);
+    auto info = proc.getPadLayer(proc.selectedPad,proc.editLayer);
     dragEdge = 0;
     if (! info.sample) return;
     const int len = info.sample->data.getNumSamples();
@@ -148,7 +146,7 @@ void WaveView::mouseDown (const juce::MouseEvent& e)
 void WaveView::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragEdge == 0) return;
-    auto info = proc.getPad (proc.selectedPad);
+    auto info = proc.getPadLayer(proc.selectedPad,proc.editLayer);
     if (! info.sample) return;
     const int len = info.sample->data.getNumSamples();
     const int s = sampleForX (e.position.x, len);
@@ -167,19 +165,8 @@ void WaveView::filesDropped (const juce::StringArray& files, int, int)
 //==============================================================================
 // Pads
 
-juce::Rectangle<int> PadGrid::padBounds (int i) const
-{
-    const int cols = 8, gap = 6;
-    const int w = (getWidth() - gap * (cols - 1)) / cols;
-    const int h = (getHeight() - gap) / 2;
-    return { (i % cols) * (w + gap), (i / cols) * (h + gap), w, h };
-}
-
-int PadGrid::padAt (juce::Point<int> p) const
-{
-    for (int i = 0; i < kPads; ++i) if (padBounds (i).contains (p)) return i;
-    return -1;
-}
+juce::Rectangle<int> PadGrid::padBounds(int i)const{if(kIsXL){if(!proc.showAllXL){if(i/16!=proc.padBank)return {};i%=16;}}const int cols=4,gap=4,rows=(kIsXL&&proc.showAllXL)?8:4,w=(getWidth()-gap*3)/4,h=(getHeight()-gap*(rows-1))/rows;return{(i%cols)*(w+gap),(i/cols)*(h+gap),w,h};}
+int PadGrid::padAt(juce::Point<int> p)const{for(int i=0;i<kPads;++i)if(padBounds(i).contains(p))return i;return -1;}
 
 void PadGrid::tick()
 {
@@ -199,22 +186,24 @@ void PadGrid::paint (juce::Graphics& g)
     for (int i = 0; i < kPads; ++i)
     {
         auto r = padBounds (i).toFloat();
+        if(r.isEmpty())continue;
         int laneIdx = -1;
         for (int l = 0; l < kLanes; ++l) if (pat.lanes[(size_t) l].pad == i) { laneIdx = l; break; }
         const auto col = laneIdx >= 0 ? BetongColours::lane (laneIdx) : juce::Colour (0xff9b9486);
 
-        tele::metal(g, r, tema::paperHi.interpolatedWith (col, flash[(size_t) i] * 0.55f), 4.0f);
+        tele::metal(g,r,(i == proc.selectedPad ? sodiumDk : juce::Colour(0xff35332f)).interpolatedWith(col,flash[(size_t)i]*.7f),4.f);
         g.setColour (i == proc.selectedPad ? sodium : line2);
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, i == proc.selectedPad ? 2.0f : 1.0f);
 
-        auto inner = r.reduced (7.0f, 6.0f);
+        auto inner = r.reduced (6.0f, 3.0f);
+        if(kIsXL&&proc.showAllXL){g.setColour(tema::paperHi);g.setFont(juce::FontOptions(10.f,juce::Font::bold));g.drawFittedText(juce::String(i+1)+" "+padName(proc,i),inner.toNearestInt(),juce::Justification::centred,1,.65f);continue;}
         g.setColour (col);
         g.fillRoundedRectangle (inner.removeFromTop (4.0f), 2.0f);
-        g.setColour (muted);
+        g.setColour (tema::paperHi.withAlpha(.8f));
         g.setFont (juce::FontOptions (9.0f));
-        g.drawText ("PAD " + juce::String (i + 1) + (laneIdx >= 0 ? utf8 (" · SPÅR ") + juce::String (laneIdx + 1) : juce::String()),
+        g.drawText ((proc.isPadLocked(i)?"L · ":"") + juce::String("PAD ") + juce::String (i + 1) + (laneIdx >= 0 ? utf8 (" · SPÅR ") + juce::String (laneIdx + 1) : juce::String()),
                     inner.removeFromBottom (12.0f), juce::Justification::bottomLeft, true);
-        g.setColour (text);
+        g.setColour (tema::paperHi);
         g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
         g.drawFittedText (padName (proc, i), inner.toNearestInt().withTrimmedTop (2), juce::Justification::topLeft, 3, 0.85f);
     }
@@ -224,7 +213,7 @@ void PadGrid::mouseDown (const juce::MouseEvent& e)
 {
     const int pad = padAt (e.getPosition());
     if (pad < 0) return;
-    proc.selectedPad = pad;
+    proc.selectedPad = pad;proc.editLayer=0;
     const auto pat = proc.getPattern();
     for (int l = 0; l < kLanes; ++l) if (pat.lanes[(size_t) l].pad == pad) { proc.selectedLane = l; break; }
     if (e.mods.isPopupMenu()) showPadMenu (pad);
@@ -301,7 +290,7 @@ LibraryPanel::LibraryPanel (BetongProcessor& p, std::function<void()> onLoaded) 
     for (auto* l : { &catList, &itemList })
     {
         l->setRowHeight (22);
-        l->setColour (juce::ListBox::backgroundColourId, raised);
+        l->setColour (juce::ListBox::backgroundColourId, tema::paperHi);
         addAndMakeVisible (*l);
     }
 
@@ -325,7 +314,7 @@ LibraryPanel::LibraryPanel (BetongProcessor& p, std::function<void()> onLoaded) 
         if (folderBox.getSelectedItemIndex() >= 0) { proc.removeSampleFolder (folderBox.getText()); refresh(); selectCategory (category); }
     };
     refresh();
-    selectCategory (0);
+    selectCategory (proc.getSampleFolders().isEmpty()?0:(int)std::size(kCategories));
 }
 
 void LibraryPanel::refresh()
@@ -372,10 +361,10 @@ void LibraryPanel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, b
     else if (row < fileItems.size()) { name = fileItems[row].getFileNameWithoutExtension(); where = fileItems[row].getParentDirectory().getFileName(); }
     g.setColour (selected ? sodium : text);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText (name, 10, 0, w - 150, h, juce::Justification::centredLeft, true);
+    g.drawFittedText(name,8,0,w-12,h,juce::Justification::centredLeft,1,.75f);
     g.setColour (muted);
     g.setFont (juce::FontOptions (10.0f));
-    g.drawText (where, w - 140, 0, 132, h, juce::Justification::centredRight, true);
+    if(w>240)g.drawText(where,w-140,0,132,h,juce::Justification::centredRight,true);
 }
 
 void LibraryPanel::listBoxItemClicked (int row, const juce::MouseEvent&)
@@ -389,31 +378,22 @@ void LibraryPanel::listBoxItemClicked (int row, const juce::MouseEvent&)
 
 void LibraryPanel::paint (juce::Graphics& g)
 {
-    drawPanel (g, getLocalBounds(), utf8 ("BIBLIOTEK"), utf8 ("Klicka för att ladda till PAD ") + juce::String (proc.selectedPad + 1));
+    drawPanel(g,getLocalBounds(),utf8("BIBLIOTEK"));
 }
 
 void LibraryPanel::resized()
 {
-    auto r = getLocalBounds().reduced (12, 8);
-    r.removeFromTop (22);
-    auto top = r.removeFromTop (30);
-    closeButton.setBounds (top.removeFromRight (70));
-    top.removeFromRight (6);
-    addFolder.setBounds (top.removeFromLeft (130));
-    top.removeFromLeft (6);
-    removeFolder.setBounds (top.removeFromRight (110));
-    top.removeFromRight (6);
-    folderBox.setBounds (top);
-    r.removeFromTop (8);
-    catList.setBounds (r.removeFromLeft (190));
-    r.removeFromLeft (8);
-    itemList.setBounds (r);
+    auto r=getLocalBounds().reduced(8,6);r.removeFromTop(20);
+    auto top=r.removeFromTop(24);addFolder.setBounds(top.removeFromLeft(100));top.removeFromLeft(4);removeFolder.setBounds(top.removeFromLeft(84));top.removeFromLeft(3);closeButton.setBounds(top);
+    r.removeFromTop(4);folderBox.setBounds(r.removeFromTop(24));r.removeFromTop(5);
+    catList.setBounds(r.removeFromLeft(105));r.removeFromLeft(4);itemList.setBounds(r);
+
 }
 
 //==============================================================================
 // Sequencer
 
-int StepGrid::stepAt (int x) const { return juce::jlimit (0, kMaxSteps - 1, x * kMaxSteps / juce::jmax (1, getWidth())); }
+int StepGrid::stepAt (int x) const { return juce::jlimit (0, kMaxSteps - 1, proc.stepBank*32+x*32/juce::jmax(1,getWidth())); }
 
 void StepGrid::paint (juce::Graphics& g)
 {
@@ -422,7 +402,7 @@ void StepGrid::paint (juce::Graphics& g)
     const int cur = proc.laneStep[(size_t) lane].load();
     const bool running = proc.hostPlaying.load() || proc.internalPlay.load();
     const auto col = BetongColours::lane (lane);
-    const float cw = (float) getWidth() / kMaxSteps;
+    const int offset=proc.stepBank*32;const float cw=(float)getWidth()/32;
 
     // MOTOR och liv: räkna fram samma levande kopia som ljudtråden spelar, och visa skillnaden
     const bool motorOnLane = proc.motorRunning.load() && ! ln.lock;
@@ -441,19 +421,19 @@ void StepGrid::paint (juce::Graphics& g)
     }
     if (running && ln.callResp > 0) listening = callRespSilent (ln, barNow);
 
-    for (int i = 0; i < kMaxSteps; ++i)
+    for(int i=offset;i<juce::jmin(kMaxSteps,offset+32);++i)
     {
-        auto r = juce::Rectangle<float> (i * cw, 0, cw, (float) getHeight()).reduced (1.5f, 1.0f);
+        auto r = juce::Rectangle<float> ((i-offset)*cw, 0, cw, (float) getHeight()).reduced (1.5f, 1.0f);
         const auto& st = ln.steps[(size_t) i];
         if (i >= ln.length)
         {
-            g.setColour (line.withAlpha (0.5f));
+            g.setColour(juce::Colour(0xffd5cdbe));g.fillRoundedRectangle(r,3.f);g.setColour(line.withAlpha(.6f));
             g.drawRoundedRectangle (r, 3.0f, 1.0f);
             continue;
         }
         const bool beat = (i % 4) == 0;
         const float alpha = st.ghost ? 0.38f : (st.prob < 100 ? 0.45f + st.prob * 0.004f : 1.0f);
-        g.setColour (st.on ? col.withAlpha (alpha) : (beat ? tema::paperLo : tema::paperHi));
+        g.setColour (st.on ? col.brighter(.22f).withAlpha(alpha) : (beat ? juce::Colour(0xff4b4945):juce::Colour(0xff302f2e)));
         g.fillRoundedRectangle (r, 3.0f);
         g.setColour (st.on ? juce::Colours::white.withAlpha(0.35f) : juce::Colours::black.withAlpha(0.45f));
         g.drawHorizontalLine(int(r.getY()+1),r.getX()+2,r.getRight()-2);
@@ -515,12 +495,12 @@ void StepGrid::paint (juce::Graphics& g)
         }
     }
     // trig-villkor: liten etikett överst i steget
-    for (int i = 0; i < juce::jmin (ln.length, kMaxSteps); ++i)
+    for(int i=offset;i<juce::jmin(ln.length,offset+32);++i)
     {
         const auto& st = ln.steps[(size_t) i];
         if (! st.on || st.cond == CondAlways) continue;
         static const char* shortNames[] = { "", "1:2", "2:2", "1:3", "2:3", "3:3", "1:4", "2:4", "3:4", "4:4", "1:8", "8:8", "F", "!F", "P", "!P" };
-        auto r = juce::Rectangle<float> (i * cw, 0, cw, (float) getHeight()).reduced (1.5f, 1.0f);
+        auto r = juce::Rectangle<float> ((i-offset)*cw, 0, cw, (float) getHeight()).reduced (1.5f, 1.0f);
         g.setColour (ground.withAlpha (0.75f));
         g.fillRect (r.withHeight (9.0f));
         g.setColour (cold);
@@ -1713,11 +1693,31 @@ BetongContent::BetongContent (BetongProcessor& p)
     fillGrouped (kitBox, kKits, kNumKits);
     fillGrouped (patternBox, kPatterns, kNumPatterns);
     fillGrouped (fxBox, kFx, kNumFx);
-    kitBox.onChange = [this] { if (kitBox.getSelectedId() > 0) { proc.applyKit (kitBox.getSelectedId() - 1); selectionChanged(); } };
-    patternBox.onChange = [this] { if (patternBox.getSelectedId() > 0) { proc.applyPattern (patternBox.getSelectedId() - 1); selectionChanged(); } };
-    fxBox.onChange = [this] { if (fxBox.getSelectedId() > 0) { proc.applyFx (fxBox.getSelectedId() - 1); selectionChanged(); } };
+    kitBox.onChange = [this] { activePreset=0; if (kitBox.getSelectedId() > 0) { proc.applyKit (kitBox.getSelectedId() - 1); selectionChanged(); } };
+    patternBox.onChange = [this] { activePreset=1; if (patternBox.getSelectedId() > 0) { proc.applyPattern (patternBox.getSelectedId() - 1); selectionChanged(); } };
+    fxBox.onChange = [this] { activePreset=2; if (fxBox.getSelectedId() > 0) { proc.applyFx (fxBox.getSelectedId() - 1); selectionChanged(); } };
     for (auto* c : { &kitBox, &patternBox, &fxBox }) addAndMakeVisible (*c);
 
+    prevPreset.onClick=[this]{stepPreset(-1);};nextPreset.onClick=[this]{stepPreset(1);};
+    saveBank.onClick=[this]{chooser=std::make_unique<juce::FileChooser>(utf8("Spara bank"),juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("BETONG.betongbank"),"*.betongbank");
+        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,[safe=juce::Component::SafePointer<BetongContent>(this)](const juce::FileChooser& f){if(!safe||f.getResult()==juce::File())return;auto r=safe->proc.exportBank(f.getResult());if(r.failed())juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"BETONG",r.getErrorMessage());});};
+    importBank.onClick=[this]{chooser=std::make_unique<juce::FileChooser>(utf8("Läs bank"));chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectDirectories,[safe=juce::Component::SafePointer<BetongContent>(this)](const juce::FileChooser& f){if(!safe||!f.getResult().isDirectory())return;auto r=safe->proc.importBank(f.getResult());if(r.failed())juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"BETONG",r.getErrorMessage());else safe->selectionChanged();});};
+    for(auto* b:{&prevPreset,&nextPreset,&saveBank,&importBank})addAndMakeVisible(*b);
+    samplePoolBox.addItem(utf8("Fabrik"),1);samplePoolBox.addItem(utf8("Egna"),2);samplePoolBox.addItem(utf8("Blandat"),3);samplePoolBox.setSelectedId(proc.getSamplePool()+1,juce::dontSendNotification);samplePoolBox.onChange=[this]{proc.setSamplePool(samplePoolBox.getSelectedId()-1);};addAndMakeVisible(samplePoolBox);
+    prevSample.onClick=[this]{if(proc.stepPad(proc.selectedPad,-1))selectionChanged();};nextSample.onClick=[this]{if(proc.stepPad(proc.selectedPad,1))selectionChanged();};
+    lockSample.onClick=[this]{proc.togglePadLock(proc.selectedPad);selectionChanged();};favSample.onClick=[this]{proc.toggleSampleFavourite(proc.selectedPad);selectionChanged();};
+    for(auto* b:{&prevSample,&nextSample,&lockSample,&favSample}) addAndMakeVisible(*b);
+    if constexpr(kIsXL){
+      layerBox.addItemList({"A","B","C","D"},1);layerBox.setSelectedId(1);layerBox.onChange=[this]{proc.editLayer=layerBox.getSelectedId()-1;wave.refresh();selectionChanged();};
+      layerModeBox.addItemList({"Single","Velocity","Round robin"},1);layerModeBox.onChange=[this]{proc.setParam(proc.padId(proc.selectedPad,"layerMode"),layerModeBox.getSelectedId()-1);};
+      outputBox.addItem("Master",1);for(int i=1;i<=16;++i)outputBox.addItem("Direct "+juce::String(i),i+1);outputBox.onChange=[this]{proc.setPadOutput(proc.selectedPad,outputBox.getSelectedId()-1);};outputBox.setTooltip("Direct stems retain pad/lane shaping, omit master sends. Disabled DAW output returns to master.");
+      laneBankBox.addItemList({"LANES 1–8","LANES 9–16"},1);laneBankBox.setSelectedId(1);laneBankBox.onChange=[this]{proc.laneBank=laneBankBox.getSelectedId()-1;resized();};
+      stepBankBox.addItemList({"1–32","33–64","65–96","97–128"},1);stepBankBox.setSelectedId(1);stepBankBox.onChange=[this]{proc.stepBank=stepBankBox.getSelectedId()-1;for(auto& r:rows)r->repaint();};
+      padBankBox.addItemList({"PADS 1–16","PADS 17–32"},1);padBankBox.setSelectedId(1);padBankBox.onChange=[this]{proc.padBank=padBankBox.getSelectedId()-1;proc.selectedPad=16*proc.padBank;proc.editLayer=0;selectionChanged();};
+      mixButton.onClick=[this]{showMixer();};allViewButton.onClick=[this]{proc.showAllXL=!proc.showAllXL;allViewButton.setToggleState(proc.showAllXL,juce::dontSendNotification);resized();pads.repaint();};
+      velocityButton.onClick=[this]{auto pad=proc.selectedPad,layer=proc.editLayer;juce::PopupMenu m;int lo=(int)proc.getParam(proc.padId(pad,("vlo"+juce::String(layer)).toRawUTF8())),hi=(int)proc.getParam(proc.padId(pad,("vhi"+juce::String(layer)).toRawUTF8()));m.addSectionHeader("Velocity "+juce::String(lo)+"–"+juce::String(hi));juce::PopupMenu low,high;for(int n=1;n<=127;++n){low.addItem(100+n,juce::String(n),true,n==lo);high.addItem(300+n,juce::String(n),true,n==hi);}m.addSubMenu("Minimum",low);m.addSubMenu("Maximum",high);m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&velocityButton),[safe=juce::Component::SafePointer<BetongContent>(this),pad,layer](int n){if(!safe||!n)return;auto id=safe->proc.padId(pad,((n>300?"vhi":"vlo")+juce::String(layer)).toRawUTF8());safe->proc.setParam(id,(float)(n>300?n-300:n-100));});};
+      for(auto* c:std::initializer_list<juce::Component*>{&layerBox,&layerModeBox,&outputBox,&laneBankBox,&stepBankBox,&padBankBox,&mixButton,&velocityButton,&allViewButton})addAndMakeVisible(*c);
+    }
     diceKit.onClick = [this] { proc.randomKit(); selectionChanged(); };
     diceFx.onClick = [this] { proc.randomFx(); selectionChanged(); };
     dicePattern.onClick = [this] { proc.randomPattern(); selectionChanged(); };
@@ -1800,7 +1800,7 @@ BetongContent::BetongContent (BetongProcessor& p)
                                   "och ett mönster av var de landar. Loopens släp och swing följer med. Hela loopen ligger på pad 16 och spår 8 (tystat). Ångra tar tillbaka."));
     slappButton.onClick = [this] { slappFromFile(); };
     for (auto* c : std::initializer_list<juce::Component*> { &loadButton, &libButton, &chopButton, &chopMode, &sensitivity, &slappButton }) addAndMakeVisible (*c);
-    addChildComponent (library);
+    addAndMakeVisible (library);
 
     // sidopanel
     filterType.addItemList ({ "LP 24", "LP 12", "HP", "BP", "Notch", "Av" }, 1);
@@ -2158,13 +2158,13 @@ void BetongContent::setRingMode (bool on)
 {
     ringView->setVisible (on);
     ringButton.setToggleState (on, juce::dontSendNotification);
-    for (auto& r : rows) r->setVisible (! on);
+    for(size_t i=0;i<rows.size();++i)rows[i]->setVisible(!on&&(!kIsXL||proc.showAllXL||(int)i/8==proc.laneBank));
     repaint (seqArea);
 }
 
 void BetongContent::selectLane (int lane)
 {
-    proc.selectedLane = lane;
+    proc.selectedLane = lane;proc.editLayer=0;
     proc.selectedPad = proc.getPattern().lanes[(size_t) lane].pad;
     selectionChanged();
 }
@@ -2173,6 +2173,8 @@ void BetongContent::selectionChanged()
 {
     auto& s = proc.apvts;
     const int l = proc.selectedLane, p = proc.selectedPad;
+    if constexpr(kIsXL){layerBox.setSelectedId(proc.editLayer+1,juce::dontSendNotification);layerModeBox.setSelectedId(proc.layerMode(p)+1,juce::dontSendNotification);outputBox.setSelectedId(proc.getPadOutput(p)+1,juce::dontSendNotification);}
+    lockSample.setToggleState(proc.isPadLocked(p),juce::dontSendNotification);favSample.setToggleState(proc.isSampleFavourite(p),juce::dontSendNotification);samplePoolBox.setSelectedId(proc.getSamplePool()+1,juce::dontSendNotification);
     if (l != shownLane)
     {
         shownLane = l;
@@ -2214,6 +2216,15 @@ void BetongContent::selectionChanged()
     wave.refresh();
     pads.repaint();
     repaint();
+}
+
+void BetongContent::showMixer(){
+    if constexpr(kIsXL){struct Mixer:juce::Component{BetongProcessor& p;std::array<juce::Slider,16> gain;std::array<juce::ComboBox,16> outs;std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,16> attachments;std::array<int,16> pad{};Mixer(BetongProcessor& proc):p(proc){setSize(850,400);auto pat=p.getPattern();for(int i=0;i<16;++i){pad[i]=pat.lanes[(size_t)i].pad;gain[i].setSliderStyle(juce::Slider::LinearVertical);gain[i].setTextBoxStyle(juce::Slider::TextBoxBelow,false,45,20);attachments[i]=std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(p.apvts,p.laneId(i,"vol"),gain[i]);addAndMakeVisible(gain[i]);outs[i].addItem("Master",1);for(int j=1;j<=16;++j)outs[i].addItem(juce::String(j),j+1);outs[i].setSelectedId(p.getPadOutput(pad[i])+1,juce::dontSendNotification);outs[i].onChange=[this,i]{p.setPadOutput(pad[i],outs[i].getSelectedId()-1);};addAndMakeVisible(outs[i]);}}void resized()override{int w=getWidth()/16;for(int i=0;i<16;++i){gain[i].setBounds(i*w+2,42,w-4,getHeight()-96);outs[i].setBounds(i*w+2,getHeight()-45,w-4,25);}}void paint(juce::Graphics& g)override{g.fillAll(tema::paper);g.setColour(tema::ink);g.setFont(juce::FontOptions(12,juce::Font::bold));for(int i=0;i<16;++i)g.drawFittedText(juce::String(i+1)+" / P"+juce::String(pad[i]+1),i*getWidth()/16,5,getWidth()/16,32,juce::Justification::centred,1);}};juce::DialogWindow::LaunchOptions options;options.content.setOwned(new Mixer(proc));options.dialogTitle="BETONG XL · MIXER";options.dialogBackgroundColour=tema::paper;options.escapeKeyTriggersCloseButton=true;options.useNativeTitleBar=true;options.resizable=true;options.launchAsync();}
+}
+
+void BetongContent::stepPreset(int delta){
+    auto step=[&](juce::ComboBox& box,const auto& table,int count){int current=juce::jlimit(0,count-1,box.getSelectedId()-1);juce::StringArray group;juce::Array<int> ids;const auto g=juce::String(table[current].group?table[current].group:"");for(int i=0;i<count;++i)if(juce::String(table[i].group?table[i].group:"")==g)ids.add(i);if(ids.isEmpty())return;int n=ids.indexOf(current);n=(n+delta+ids.size())%ids.size();box.setSelectedId(ids[n]+1,juce::sendNotificationSync);};
+    if(activePreset==0)step(kitBox,kKits,kNumKits);else if(activePreset==1)step(patternBox,kPatterns,kNumPatterns);else step(fxBox,kFx,kNumFx);
 }
 
 void BetongContent::refreshPresetBoxes()
@@ -2278,7 +2289,7 @@ void BetongContent::paint (juce::Graphics& g)
     tele::plaque(g,(logo.removeFromTop (30)).toFloat().reduced(1),BETONG_PRODUCT_NAME);
     g.setColour (muted);
     g.setFont (juce::FontOptions (9.5f));
-    g.drawText (utf8 (BETONG_TAGLINE " · MASKINHALLEN"), logo, juce::Justification::topLeft);
+    g.drawText (utf8 ("MASKINHALLEN · 1.12.0"), logo, juce::Justification::topLeft);
 
     auto bpmArea = headerArea.reduced (12, 6).removeFromRight (80);
     g.setColour (muted);
@@ -2296,8 +2307,7 @@ void BetongContent::paint (juce::Graphics& g)
     else
     {
         drawPanel (g, waveArea, utf8 ("SAMPLING · PAD ") + juce::String (proc.selectedPad + 1));
-        drawPanel (g, padsArea, "PADS", proc.lastSlapp.isNotEmpty() ? utf8 ("SLÄPP IN: ") + proc.lastSlapp
-                                                                    : utf8 ("Klick spelar · högerklick väljer ljud · dra in filer"));
+        drawPanel(g,padsArea,kIsXL?"PADS · 32":"PADS · 16");
     }
 
     // sidopanel
@@ -2313,6 +2323,8 @@ void BetongContent::paint (juce::Graphics& g)
 
     // sequencer
     drawPanel (g, seqArea, kIsSmidet ? utf8 ("SMEDJANS RINGAR") : juce::String ("SEQUENCER"));
+    if(!kIsSmidet){g.setColour(text);g.setFont(juce::FontOptions(12.f,juce::Font::bold));g.drawText("SCENES",seqArea.withTrimmedTop(seqArea.getHeight()-34).removeFromLeft(95),juce::Justification::centred);}
+    if(!library.isVisible()&&!kIsSmidet)drawPanel(g,libraryArea,utf8("BIBLIOTEK"));
 
     // den nedre delen: en panel med flikar
     if (kIsSmidet)
@@ -2359,59 +2371,29 @@ void BetongContent::paint (juce::Graphics& g)
 
 void BetongContent::resized()
 {
-    // KOMPAKT: 1100 x 714. Huvud, mitten (sampling, pads, spåret), sequencern och en nedre panel med flikar.
-    auto r = getLocalBounds().reduced (12);
-    headerArea = r.removeFromTop (52);
-    r.removeFromTop (8);
-    auto mid = r.removeFromTop (236);
-    r.removeFromTop (8);
-    lowArea = r.removeFromBottom (124);
-    r.removeFromBottom (8);
-    seqArea = r;
-    fricArea = lowArea;
-
+    // B: wide sequencer + always-accessible sample library above the workshop.
+    auto r=getLocalBounds().reduced(10);headerArea=r.removeFromTop(54);r.removeFromTop(7);
+    auto upper=r.removeFromTop(320);libraryArea=upper.removeFromRight(254);upper.removeFromRight(7);seqArea=upper;
+    r.removeFromTop(7);lowArea=r.removeFromBottom(124);r.removeFromBottom(7);auto mid=r;fricArea=lowArea;
     // header
     {
-        auto h = headerArea.reduced (12, 8);
-        h.removeFromLeft (140);
-        h.removeFromRight (84);
-        auto knobs = h.removeFromRight (104);
-        crazyKnob.setBounds (knobs.removeFromLeft (52).expanded (0, 6));
-        swingKnob.setBounds (knobs.removeFromLeft (52).expanded (0, 6));
-        h.removeFromRight (6);
-        undoButton.setBounds (h.removeFromRight (54).reduced (0, 3));
-        h.removeFromRight (4);
-        diceAll.setBounds (h.removeFromRight (66).reduced (0, 3)); h.removeFromRight (3);
-        dicePattern.setBounds (h.removeFromRight (92).reduced (0, 3)); h.removeFromRight (3);
-        diceFx.setBounds (h.removeFromRight (52).reduced (0, 3)); h.removeFromRight (3);
-        diceKit.setBounds (h.removeFromRight (58).reduced (0, 3)); h.removeFromRight (8);
-        const int w = (h.getWidth() - 8) / 3;
-        kitBox.setBounds (h.removeFromLeft (w).reduced (0, 5)); h.removeFromLeft (4);
-        patternBox.setBounds (h.removeFromLeft (w).reduced (0, 5)); h.removeFromLeft (4);
-        fxBox.setBounds (h.reduced (0, 5));
+        auto h=headerArea.reduced(10,8);h.removeFromLeft(150);h.removeFromRight(78);
+        auto knobs=h.removeFromRight(100);crazyKnob.setBounds(knobs.removeFromLeft(50).expanded(0,5));swingKnob.setBounds(knobs.expanded(0,5));
+        auto put=[&](juce::Component& c,int w){c.setBounds(h.removeFromRight(w).reduced(1,3));};
+        put(undoButton,54);put(saveBank,48);put(importBank,48);put(diceAll,58);put(dicePattern,83);put(diceFx,48);put(diceKit,55);
+        auto arrows=h.removeFromRight(52);prevPreset.setBounds(arrows.removeFromLeft(26).reduced(1,3));nextPreset.setBounds(arrows.reduced(1,3));
+        int w=h.getWidth()/3;kitBox.setBounds(h.removeFromLeft(w).reduced(2,5));patternBox.setBounds(h.removeFromLeft(w).reduced(2,5));fxBox.setBounds(h.reduced(2,5));
     }
-
-    // mitten
-    sideArea = mid.removeFromRight (404);
-    mid.removeFromRight (8);
-    waveArea = mid.removeFromTop (86);
-    mid.removeFromTop (8);
-    padsArea = mid;
+    sideArea=mid.removeFromRight(412);mid.removeFromRight(7);padsArea=mid.removeFromLeft(273);mid.removeFromLeft(7);waveArea=mid;
+    auto padRect=padsArea.reduced(8,6).withTrimmedTop(22);if constexpr(kIsXL)padBankBox.setBounds(padRect.removeFromTop(23));pads.setBounds(padRect);library.setBounds(libraryArea);
     {
-        auto w = waveArea.reduced (10, 6);
-        auto top = w.removeFromTop (22);
-        top.removeFromLeft (110);
-        chopButton.setBounds (top.removeFromRight (96)); top.removeFromRight (4);
-        sensitivity.setBounds (top.removeFromRight (110).reduced (0, 1)); top.removeFromRight (4);
-        chopMode.setBounds (top.removeFromRight (84)); top.removeFromRight (4);
-        libButton.setBounds (top.removeFromRight (66)); top.removeFromRight (4);
-        loadButton.setBounds (top.removeFromRight (76)); top.removeFromRight (4);
-        slappButton.setBounds (top.removeFromRight (76));
-        w.removeFromTop (4);
-        wave.setBounds (w);
+        auto w=waveArea.reduced(9,6);w.removeFromTop(20);auto top=w.removeFromTop(24);
+        prevSample.setBounds(top.removeFromLeft(27));top.removeFromLeft(3);nextSample.setBounds(top.removeFromLeft(27));top.removeFromLeft(3);
+        favSample.setBounds(top.removeFromLeft(45));top.removeFromLeft(3);lockSample.setBounds(top.removeFromLeft(47));top.removeFromLeft(3);loadButton.setBounds(top.removeFromLeft(80));top.removeFromLeft(3);libButton.setBounds(top.removeFromLeft(80));
+        top=w.removeFromTop(25).reduced(0,1);slappButton.setBounds(top.removeFromLeft(85));top.removeFromLeft(3);chopMode.setBounds(top.removeFromLeft(88));top.removeFromLeft(3);sensitivity.setBounds(top.removeFromLeft(105));top.removeFromLeft(3);chopButton.setBounds(top.removeFromLeft(125));
+        auto bottom=w.removeFromBottom(26);samplePoolBox.setBounds(bottom.removeFromLeft(136).reduced(1,1));if constexpr(kIsXL){layerBox.setBounds(bottom.removeFromLeft(61).reduced(1,1));layerModeBox.setBounds(bottom.removeFromLeft(105).reduced(1,1));velocityButton.setBounds(bottom.removeFromLeft(42).reduced(1,1));outputBox.setBounds(bottom.reduced(1,1));}
+        wave.setBounds(w.reduced(0,4));
     }
-    pads.setBounds (padsArea.reduced (10, 6).withTrimmedTop (20));
-    library.setBounds (waveArea.getUnion (padsArea));
 
     // sidopanel: spårets filter (2 rader rattar) + pad
     {
@@ -2438,35 +2420,14 @@ void BetongContent::resized()
         revButton.setBounds (padRow.withSizeKeepingCentre (padRow.getWidth(), 26));
     }
 
-    // sequencer
+    // The full sequencer stays above workshop, all original actions remain directly accessible.
     {
-        auto s = seqArea.reduced (10, 6);
-        auto head = s.removeFromTop (22).withTrimmedBottom (2);
-        head.removeFromLeft (96);
-        for (auto& b : sceneButtons) { b.setBounds (head.removeFromLeft (26)); head.removeFromLeft (3); }
-        head.removeFromLeft (4);
-        copyScene.setBounds (head.removeFromLeft (88));
-        head.removeFromLeft (6);
-        fillButton.setBounds (head.removeFromLeft (52));
-        head.removeFromLeft (8);
-        svajSlider.setBounds (head.removeFromLeft (92));
-        head.removeFromLeft (4);
-        glitchSlider.setBounds (head.removeFromLeft (92));
-        head.removeFromLeft (4);
-        densSlider.setBounds (head.removeFromLeft (104));
-        head.removeFromLeft (8);
-        ringButton.setBounds (head.removeFromLeft (52));
-        head.removeFromLeft (4);
-        motorButton.setBounds (head.removeFromLeft (110));
-        head.removeFromLeft (4);
-        breedButton.setBounds (head.removeFromLeft (54));
-        head.removeFromLeft (4);
-        kodButton.setBounds (head.removeFromRight (44));
-        head.removeFromRight (4);
-        morphSlider.setBounds (head.removeFromLeft (juce::jmin (104, head.getWidth())));
-        const int rh = s.getHeight() / kLanes;
-        ringView->setBounds (s);
-        for (auto& row : rows) row->setBounds (s.removeFromTop (rh));
+        auto s=seqArea.reduced(8,6);auto head=s.removeFromTop(22).withTrimmedBottom(1);head.removeFromLeft(122);
+        auto put=[&](juce::Component& c,int w){c.setBounds(head.removeFromLeft(w).reduced(1,0));};
+        put(fillButton,45);put(svajSlider,90);put(glitchSlider,90);put(densSlider,104);put(ringButton,40);put(motorButton,110);put(breedButton,46);put(morphSlider,95);put(kodButton,42);put(copyScene,92);
+        auto bottom=s.removeFromBottom(29).reduced(0,2);bottom.removeFromLeft(92);const int bw=bottom.getWidth()/kScenes;for(auto& b:sceneButtons)b.setBounds(bottom.removeFromLeft(bw).reduced(2,0));
+        if constexpr(kIsXL){auto banks=s.removeFromTop(24);laneBankBox.setBounds(banks.removeFromLeft(135));stepBankBox.setBounds(banks.removeFromLeft(110));mixButton.setBounds(banks.removeFromLeft(68));allViewButton.setBounds(banks.removeFromLeft(68));}
+        const int rh=s.getHeight()/((kIsXL&&proc.showAllXL)?16:8);ringView->setBounds(s);for(size_t i=0;i<rows.size();++i){bool visible=!kIsXL||proc.showAllXL||(int)i/8==proc.laneBank;rows[i]->setVisible(visible&&!ringView->isVisible());if(visible)rows[i]->setBounds(s.removeFromTop(rh));}
     }
 
     // den nedre panelen: flikarna och innehållet på samma plats
@@ -2692,17 +2653,17 @@ BetongEditor::BetongEditor (BetongProcessor& p) : AudioProcessorEditor (&p), pro
         juce::MessageManager::callAsync ([self] { if (self != nullptr) self->byggPanel(); });
     };
     addAndMakeVisible (sprakKnapp);
+    if constexpr(kIsXL){addChildComponent(xlCard);xlCard.addAndMakeVisible(xlKey);xlCard.addAndMakeVisible(xlUnlock);xlCard.addAndMakeVisible(xlStatus);xlKey.setPasswordCharacter(0x2022);xlKey.setTextToShowWhenEmpty("BETONG XL key",tema::inkSoft);xlStatus.setJustificationType(juce::Justification::centred);xlStatus.setColour(juce::Label::backgroundColourId,tema::paper);xlStatus.setColour(juce::Label::textColourId,tema::ink);xlUnlock.onClick=[this]{if(proc.activateXL(xlKey.getText())){xlKey.clear();updateLicenceCard();}else xlStatus.setText(sprak::engelska()?"Invalid key":"Ogiltig nyckel",juce::dontSendNotification);};xlKey.onReturnKey=xlUnlock.onClick;updateLicenceCard();}
     // passa skärmen: gamla 13-tumsskärmar får en mindre start-storlek
-    float scale = 1.0f;
-    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
-        scale = juce::jlimit (0.6f, 1.0f, (float) (d->userArea.getHeight() - 140) / (float) BetongContent::H);
-    setResizable (true, true);
-    setResizeLimits (BetongContent::W / 2, BetongContent::H / 2, BetongContent::W * 3 / 2, BetongContent::H * 3 / 2);
+    float scale=.75f,maxScale=1.25f;
+    if(auto* d=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {const auto a=d->userArea;maxScale=juce::jlimit(.57f,1.25f,juce::jmin((a.getWidth()-32.f)/BetongContent::W,(a.getHeight()-120.f)/BetongContent::H));scale=juce::jlimit(.57f,maxScale,juce::jmin(.75f,juce::jmin(a.getWidth()*.7f/BetongContent::W,a.getHeight()*.7f/BetongContent::H)));}
+    setResizable(true,true);setResizeLimits(720,juce::roundToInt(720.f*BetongContent::H/BetongContent::W),juce::roundToInt(BetongContent::W*maxScale),juce::roundToInt(BetongContent::H*maxScale));
     getConstrainer()->setFixedAspectRatio ((double) BetongContent::W / BetongContent::H);
     setSize (juce::roundToInt (BetongContent::W * scale), juce::roundToInt (BetongContent::H * scale));
 }
 
 BetongEditor::~BetongEditor() = default;
+void BetongEditor::updateLicenceCard(){if constexpr(kIsXL){const bool show=!proc.licenceUnlocked();xlCard.setVisible(show);if(content)content->setEnabled(!show);xlStatus.setText(sprak::engelska()?"UNLOCK BETONG XL":"LÅS UPP BETONG XL",juce::dontSendNotification);xlCard.toFront(false);}}
 
 void BetongEditor::byggPanel()
 {
@@ -2712,17 +2673,19 @@ void BetongEditor::byggPanel()
     addAndMakeVisible (*content);
     sprakKnapp.toFront (false);
     sprakKnapp.repaint();
+    updateLicenceCard();
     resized();
 }
 
 void BetongEditor::resized()
 {
-    const float scale = (float) getWidth() / (float) BetongContent::W;
+    const float scale = juce::jmin((float)getWidth()/BetongContent::W,(float)getHeight()/BetongContent::H);
     if (content != nullptr)
     {
         content->setTransform (juce::AffineTransform::scale (scale));
         content->setBounds (0, 0, BetongContent::W, BetongContent::H);
     }
+    if constexpr(kIsXL){xlCard.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmin(470,getWidth()-30),140));auto b=xlCard.getLocalBounds().reduced(8);xlStatus.setBounds(b.removeFromTop(38));xlKey.setBounds(b.removeFromTop(34));b.removeFromTop(8);xlUnlock.setBounds(b.removeFromTop(34));}
     // SV | EN uppe i högra hörnet av huvudet, i samma skala som panelen
     sprakKnapp.setTransform (juce::AffineTransform::scale (scale));
     sprakKnapp.setBounds (BetongContent::W - 16 - 4 - 38, 16 + 4, 38, 14);

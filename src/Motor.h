@@ -47,6 +47,7 @@ enum Role { Kick = 0, Hat, OpenHat, Clap, Perc, Bass, Stab, Lead, Fx };
 
 inline Role roleOf (int pad)
 {
+    pad %= 16;
     if (pad <= 1) return Kick;
     if (pad == 2) return Hat;
     if (pad == 3) return OpenHat;

@@ -42,7 +42,7 @@ private:
     juce::AudioFormatManager formats;
     juce::StringArray names;                 // "K01_909_Punch" ...
     std::map<juce::String, juce::String> resourceFor; // namn -> BinaryData-resurs
-    std::map<juce::String, SamplePtr> cache;
+    std::map<juce::String, std::weak_ptr<const Sample>> cache;
     juce::CriticalSection lock;
 };
 

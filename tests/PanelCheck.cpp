@@ -1,40 +1,21 @@
-#include <juce_audio_processors/juce_audio_processors.h>
+#include "../src/PluginEditor.h"
 #include <iostream>
-
-int main()
-{
-    juce::ScopedJuceInitialiser_GUI gui;
-    std::unique_ptr<juce::AudioProcessor> processor (createPluginFilter());
-    processor->setRateAndBufferSizeDetails (48000, 512);
-    processor->prepareToPlay (48000, 512);
-    std::unique_ptr<juce::AudioProcessorEditor> editor (processor->createEditor());
-    if (! editor || ! editor->isResizable()) return 1;
-    auto* bounds = editor->getConstrainer();
-    if (! bounds || bounds->getMinimumWidth() <= 0 ||
-        bounds->getMaximumWidth() <= bounds->getMinimumWidth()) return 2;
-    const auto normal = editor->getLocalBounds();
-    for (auto width : { bounds->getMinimumWidth(), bounds->getMaximumWidth(), normal.getWidth() })
-    {
-        const auto height = juce::roundToInt (width / bounds->getFixedAspectRatio());
-        editor->setSize (width, height);
-        bool fitted = false;
-        for (auto* child : editor->getChildren())
-        {
-            auto r = child->getBoundsInParent();
-            if (child->isVisible() && std::abs (r.getWidth() - width) <= 3 &&
-                std::abs (r.getHeight() - height) <= 3)
-                fitted = true;
-        }
-        std::cout << width << " x " << height << " fitted=" << fitted << std::endl;
-        if (! fitted) return 3;
-        auto image = editor->createComponentSnapshot (editor->getLocalBounds());
-        if (! image.isValid()) return 4;
-        if (width == normal.getWidth())
-        {
-            juce::FileOutputStream stream (juce::File::getCurrentWorkingDirectory().getChildFile ("panel.png"));
-            if (! stream.openedOk() || ! juce::PNGImageFormat().writeImageToStream (image, stream)) return 5;
-        }
-    }
-    editor.reset();
-    processor->releaseResources();
+#include <set>
+using namespace juce;using namespace betong;
+struct BetongTestAccess { static void unlock(BetongProcessor& p){p.xlUnlocked.store(true);} };
+#define REQUIRE(x) do{if(!(x)){std::cerr<<"CHECK FAILED line "<<__LINE__<<": "<<#x<<std::endl;return 1;}}while(false)
+static float peak(AudioBuffer<float>& b,int ch){return b.getMagnitude(ch,0,b.getNumSamples());}
+static bool wav(File f,float rate,float hz){WavAudioFormat fmt;auto out=f.createOutputStream();if(!out)return false;std::unique_ptr<AudioFormatWriter> wr(fmt.createWriterFor(out.release(),rate,2,24,{},0));if(!wr)return false;AudioBuffer<float> b(2,(int)rate/2);for(int i=0;i<b.getNumSamples();++i)for(int c=0;c<2;++c)b.setSample(c,i,.25f*std::sin(6.2831853f*hz*i/rate)*std::exp(-i/rate*8));return wr->writeFromAudioSampleBuffer(b,0,b.getNumSamples());}
+int main(){
+ ScopedJuceInitialiser_GUI gui;BetongProcessor p;REQUIRE(p.getBusCount(false)==(kIsXL?17:1));
+ if constexpr(kIsXL){REQUIRE(!p.licenceUnlocked());REQUIRE(!p.activateXL("invalid test key"));BetongTestAccess::unlock(p);}
+ REQUIRE(kPads==(kIsXL?32:16)&&kLanes==(kIsXL?16:8)&&kMaxSteps==(kIsXL?128:32)&&kScenes==(kIsXL?8:4));
+ p.setRateAndBufferSizeDetails(48000,512);p.prepareToPlay(48000,512);p.setParam("mOn",0);p.setParam("crazy",0);p.setParam("tapeglue",0);p.setParam("rRet",0);p.setParam("dRet",0);p.setParam("clip",0);p.setParam("sweep",0);p.setParam("mcrush",0);
+ const auto root=File::getSpecialLocation(File::tempDirectory).getNonexistentChildFile("BETONG-native-test","");REQUIRE(root.createDirectory().wasOk());struct Cleanup{File d;~Cleanup(){d.deleteRecursively();}} cleanup{root};auto a=root.getChildFile("A");REQUIRE(a.createDirectory().wasOk());auto kick=a.getChildFile("kick_125bpm_01.wav");auto hat=a.getChildFile("hat_125bpm_01.wav");REQUIRE(wav(kick,48000,55)&&wav(hat,48000,440));p.addSampleFolder(root);p.setSamplePool(1);p.randomKit();REQUIRE(p.getPad(0).sample->source==kick.getFullPathName());REQUIRE(p.getPad(2).sample->source==hat.getFullPathName());p.togglePadLock(0);auto held=p.getPad(0).sample;p.randomKit();REQUIRE(p.getPad(0).sample==held);p.togglePadLock(0);REQUIRE(p.stepPad(0,1));REQUIRE(p.getPad(0).sample->source==hat.getFullPathName());REQUIRE(p.stepPad(0,-1));REQUIRE(p.getPad(0).sample->source==kick.getFullPathName());
+ if constexpr(kIsXL){auto example=loadSampleFile(hat,p.formats);REQUIRE(example);p.setPadLayer(0,1,example);p.setParam(p.padId(0,"layerMode"),2);p.setPadOutput(0,1);REQUIRE(p.getPadLayer(0,1).sample==example);auto layout=p.getBusesLayout();layout.outputBuses.set(1,AudioChannelSet::stereo());REQUIRE(p.setBusesLayout(layout));p.prepareToPlay(48000,512);AudioBuffer<float> b(4,512);MidiBuffer m;p.triggerPad(0);p.processBlock(b,m);REQUIRE(peak(b,2)>.001f&&peak(b,0)<.00001f);p.triggerPad(0);p.processBlock(b,m);REQUIRE(peak(b,2)>.001f&&peak(b,0)<.00001f);layout.outputBuses.set(1,AudioChannelSet::disabled());REQUIRE(p.setBusesLayout(layout));p.prepareToPlay(48000,512);AudioBuffer<float> stereo(2,512);p.triggerPad(0);p.processBlock(stereo,m);REQUIRE(peak(stereo,0)>.001f);std::cout<<"XL post-lane direct output isolated; disabled bus master fallback; layers loaded\n";}
+ auto bank=root.getChildFile("Portable.betongbank");REQUIRE(p.exportBank(bank).wasOk());REQUIRE(p.exportBank(bank).failed());REQUIRE(p.importBank(bank).wasOk());REQUIRE(p.getPad(0).sample->source.startsWith(bank.getFullPathName()));if constexpr(kIsXL)REQUIRE(p.getPadLayer(0,1).sample->source.startsWith(bank.getFullPathName()));
+ p.removeSampleFolder(root.getFullPathName());p.setSamplePool(0);p.applyKit(1);p.applyPattern(0);p.internalPlay.store(true);
+ for(auto rate:{44100.,48000.,96000.})for(int block:{64,257,1024}){p.prepareToPlay(rate,block);AudioBuffer<float> b(2,block);MidiBuffer m;p.triggerPad(0);float maximum=0;for(int k=0;k<64;++k){p.processBlock(b,m);for(int c=0;c<2;++c)for(int i=0;i<block;++i)REQUIRE(std::isfinite(b.getSample(c,i)));maximum=std::max(maximum,peak(b,0));}REQUIRE(maximum>.00001f);}p.internalPlay.store(false);
+ auto editor=std::unique_ptr<AudioProcessorEditor>(p.createEditor());REQUIRE(editor&&editor->isResizable());auto* bounds=editor->getConstrainer();REQUIRE(bounds);int normal=editor->getWidth();for(int pass=0;pass<2;++pass){sprak::sattEngelska(pass==0);editor.reset(p.createEditor());bounds=editor->getConstrainer();for(int width:{bounds->getMinimumWidth(),normal,bounds->getMaximumWidth()}){int height=roundToInt(width/bounds->getFixedAspectRatio());editor->setSize(width,height);bool fitted=false;for(auto* child:editor->getChildren()){auto r=child->getBoundsInParent();if(child->isVisible()&&std::abs(r.getWidth()-width)<=3&&std::abs(r.getHeight()-height)<=3)fitted=true;}REQUIRE(fitted);auto image=editor->createComponentSnapshot(editor->getLocalBounds());REQUIRE(image.isValid());String name=String(kIsXL?"BETONG_XL":"BETONG_FREE")+(pass==0?"-EN-":"-SV-")+String(width)+".png";FileOutputStream stream(File::getCurrentWorkingDirectory().getChildFile(name));REQUIRE(stream.openedOk()&&PNGImageFormat().writeImageToStream(image,stream));std::cout<<name<<" "<<width<<"×"<<height<<std::endl;}}
+ std::cout<<"Native editor, library, bank and DSP checks passed\n";
 }

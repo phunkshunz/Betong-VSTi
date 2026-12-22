@@ -2,6 +2,10 @@
 #include "Rytmbank.h"
 #include "PluginEditor.h"
 #include "Presets.h"
+#if BETONG_XL
+#include <juce_cryptography/juce_cryptography.h>
+#include "XLLicenceDigests.h"
+#endif
 #include <cstring>
 
 using namespace betong;
@@ -34,7 +38,7 @@ int rateFromCode (const juce::String& c)
 float digit (const char* s, int i) { return (s != nullptr && i < (int) std::strlen (s)) ? (float) (s[i] - '0') / 9.0f : 0.0f; }
 
 // Standardpad per spår när ett mönster inte anger något
-constexpr int kDefaultLanePads[kLanes] = { 0, 2, 3, 4, 6, 8, 12, 13 };
+constexpr int kDefaultLanePads[16] = { 0,2,3,4,6,8,12,13,16,18,19,20,22,24,28,29 };
 } // namespace
 
 //==============================================================================
@@ -143,6 +147,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         b (BetongProcessor::padId (p, "rev"), n + "baklänges", false);
         f (BetongProcessor::padId (p, "vol"), n + "volym", { -30.0f, 6.0f, 0.1f }, 0.0f, Unit::Db);
         f (BetongProcessor::padId (p, "pan"), n + "panorering", { -1.0f, 1.0f }, 0.0f, Unit::Pan);
+        if constexpr(kIsXL){c(BetongProcessor::padId(p,"layerMode"),n+"layer mode",{"Single","Velocity","Round robin"},0);for(int l=0;l<4;++l){layout.add(std::make_unique<AudioParameterInt>(ParameterID{BetongProcessor::padId(p,("vlo"+String(l)).toRawUTF8()),1},n+"velocity min "+String(l+1),1,127,1+l*32));layout.add(std::make_unique<AudioParameterInt>(ParameterID{BetongProcessor::padId(p,("vhi"+String(l)).toRawUTF8()),1},n+"velocity max "+String(l+1),1,127,juce::jmin(127,(l+1)*32)));}StringArray outputs{"Master"};for(int i=1;i<=16;++i)outputs.add("Direct "+String(i));c(BetongProcessor::padId(p,"output"),n+"output",outputs,0);}
     }
 
     // MOTOR
@@ -163,7 +168,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 
     // MORF mellan scener
     f ("morph", "Morf", { 0.0f, 1.0f }, 0.0f);
-    c ("morphTo", "Morf mot scen", { "A", "B", "C", "D" }, 1);
+    {StringArray scenes;for(int i=0;i<kScenes;++i)scenes.add(String::charToString((juce_wchar)('A'+i)));c("morphTo","Morf mot scen",scenes,1);}
     // MIDI UT (sist i listan så att gamla projekt och automation behåller sina platser)
     c ("midiOut", "MIDI UT", StringArray { "MIDI UT: av", String::fromUTF8 ("MIDI UT: spår → kanal 1-8"), "MIDI UT: BETONG-karta, kanal 1" }, 1);
     // BETONG 3 (sist, så att gamla projekt behåller sina platser). 0 = som förut.
@@ -189,7 +194,7 @@ static juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 
 //==============================================================================
 BetongProcessor::BetongProcessor()
-    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+    : AudioProcessor ([] {auto b=BusesProperties().withOutput("Output",juce::AudioChannelSet::stereo(),true);if constexpr(kIsXL)for(int i=1;i<=16;++i)b=b.withOutput("Direct "+juce::String(i),juce::AudioChannelSet::stereo(),false);return b;}()),
       apvts (*this, nullptr, "BETONG", createLayout())
 {
     formats.registerBasicFormats();
@@ -200,8 +205,12 @@ BetongProcessor::BetongProcessor()
     opts.filenameSuffix = ".xml";
     opts.osxLibrarySubFolder = "Application Support";
     settings = std::make_unique<juce::PropertiesFile> (opts);
+    sampleFavourites.addTokens(settings->getValue("sampleFavourites"), "\n", {});
+    sampleFavourites.removeEmptyStrings();
+    if constexpr(kIsXL)activateXL(settings->getValue("xlEntitlement"));
 
     auto raw = [this] (const juce::String& id) { return apvts.getRawParameterValue (id); };
+    if constexpr(kIsXL)for(int p=0;p<kPads;++p){padOutputParam[(size_t)p]=raw(padId(p,"output"));layerModes[(size_t)p]=raw(padId(p,"layerMode"));for(int l=0;l<4;++l){layerLo[(size_t)p][(size_t)l]=raw(padId(p,("vlo"+juce::String(l)).toRawUTF8()));layerHi[(size_t)p][(size_t)l]=raw(padId(p,("vhi"+juce::String(l)).toRawUTF8()));}}
     pSwing = raw ("swing"); pBpm = raw ("bpm"); pSweep = raw ("sweep"); pClip = raw ("clip");
     pMCrush = raw ("mcrush"); pOut = raw ("out");
     pDTime = raw ("dTime"); pDFb = raw ("dFb"); pDTone = raw ("dTone"); pDWob = raw ("dWob");
@@ -259,6 +268,17 @@ BetongProcessor::BetongProcessor()
     startTimerHz (1);
 }
 
+bool BetongProcessor::activateXL(const juce::String& raw){
+#if BETONG_XL
+    const auto key=raw.trim().toUpperCase();if(key.isEmpty())return false;
+    auto payload=juce::String("BETONG-XL-v1:")+key;auto digest=juce::SHA256(payload.toUTF8(),(size_t)payload.getNumBytesAsUTF8()).toHexString();const auto ascii=digest.toStdString();
+    const bool valid=std::binary_search(betong::xlDigests.begin(),betong::xlDigests.end(),std::string_view(ascii));
+    if(valid){xlUnlocked.store(true);settings->setValue("xlEntitlement",key);settings->saveIfNeeded();}return valid;
+#else
+    juce::ignoreUnused(raw);return false;
+#endif
+}
+void BetongProcessor::forgetXL(){if constexpr(kIsXL){xlUnlocked.store(false);settings->removeValue("xlEntitlement");settings->saveIfNeeded();}}
 BetongProcessor::~BetongProcessor() { stopTimer(); }
 
 void BetongProcessor::setParam (const juce::String& id, float realValue)
@@ -275,17 +295,21 @@ float BetongProcessor::getParam (const juce::String& id) const
 
 bool BetongProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    if(layouts.getMainOutputChannelSet()!=juce::AudioChannelSet::stereo())return false;
+    if constexpr(kIsXL)for(auto& channelSet:layouts.outputBuses)if(!channelSet.isDisabled()&&channelSet!=juce::AudioChannelSet::stereo())return false;return true;
 }
 
 //==============================================================================
 void BetongProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     sr = sampleRate;
+    pitchTable.prepare();
     maxBlock = juce::jmax (32, samplesPerBlock);
     midiOutBuf.ensureSize (4096);
     midiQueueN = 0;
     for (auto& b : laneBufs) b.setSize (2, maxBlock);
+    for(auto& b:directBufs)b.setSize(2,maxBlock);
+    for(auto& c:directChains)c.prepare(sr,maxBlock);
     for (auto& c : chains) c.prepare (sr, maxBlock);
     sendA.setSize (2, maxBlock); sendB.setSize (1, maxBlock);
     delayOut.setSize (2, maxBlock); rumbleOut.setSize (1, maxBlock);
@@ -296,8 +320,15 @@ void BetongProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     livOct.fill (0); livSend.fill (0); livDrive.fill (0); livBar = std::numeric_limits<juce::int64>::min();
     ubK16 = std::numeric_limits<juce::int64>::min(); ubLeft = 0;
     for (auto& s : masterSvf) s.reset();
+    for(auto& x:masterClip)x.reset();for(auto& x:masterGlue)x.reset();glueMatch.prepare(sr);
     sideLp.setCutoff (120.0f, sr);
-    for (auto& v : voices) v.s = nullptr;
+    { const juce::SpinLock::ScopedLockType guard (padLock);
+      for (auto& v : voices) v.s = nullptr;
+      for (auto& v : voiceUses) v.store(nullptr);
+      for (auto& p : audioPads) p = {};
+      for(auto& layers:audioLayers)for(auto& x:layers)x={};
+      roundRobin.fill(0);
+    }
     pumpBuf.assign ((size_t) maxBlock, 1.0f);
     glueBuf.assign ((size_t) maxBlock, 1.0f);
     throwEnv.fill (0.0f);
@@ -310,11 +341,8 @@ void BetongProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
 BetongProcessor::PadInfo BetongProcessor::getPad (int pad) const
 {
-    PadInfo info;
-    info.sample = padOwners[(size_t) pad];
-    info.start = padSlots[(size_t) pad].start.load();
-    info.end = padSlots[(size_t) pad].end.load();
-    return info;
+    const juce::SpinLock::ScopedLockType guard (padLock);
+    return padOwners[(size_t) pad];
 }
 
 void BetongProcessor::setPad (int pad, SamplePtr s, int start, int end)
@@ -324,36 +352,51 @@ void BetongProcessor::setPad (int pad, SamplePtr s, int start, int end)
     start = start < 0 ? 0 : juce::jlimit (0, juce::jmax (0, len - 1), start);
     end = end < 0 ? len : juce::jlimit (start + 1, juce::jmax (start + 1, len), end);
 
-    auto& slot = padSlots[(size_t) pad];
-    // ordningen spelar roll: först område, sedan pekaren (ljudtråden läser pekaren först)
-    slot.sample.store (nullptr);
-    slot.start.store (start);
-    slot.end.store (end);
-    slot.sample.store (s.get());
-
-    if (padOwners[(size_t) pad] && padOwners[(size_t) pad] != s)
-        graveyard.push_back ({ padOwners[(size_t) pad], juce::Time::getMillisecondCounter() });
-    padOwners[(size_t) pad] = std::move (s);
+    const juce::SpinLock::ScopedLockType guard (padLock);
+    auto& owner = padOwners[(size_t) pad];
+    if (owner.sample && owner.sample != s) graveyard.push_back (owner.sample);
+    owner = { std::move(s), start, end, {} };
     ++stateVersion;
 }
 
+BetongProcessor::PadInfo BetongProcessor::getPadLayer(int p,int layer) const {
+    if constexpr(kIsXL)if(layer>0&&layer<=3){const juce::SpinLock::ScopedLockType guard(padLock);return extraLayers[(size_t)p][(size_t)(layer-1)];}return getPad(p);
+}
+void BetongProcessor::setPadLayer(int p,int layer,SamplePtr sample,int start,int end){
+    if constexpr(kIsXL)if(layer>0&&layer<=3){const juce::SpinLock::ScopedLockType guard(padLock);auto& owner=extraLayers[(size_t)p][(size_t)(layer-1)];if(owner.sample&&owner.sample!=sample)graveyard.push_back(owner.sample);int n=sample?sample->data.getNumSamples():0;start=start<0?0:juce::jlimit(0,juce::jmax(0,n-1),start);end=end<0?n:juce::jlimit(start+1,juce::jmax(start+1,n),end);owner={std::move(sample),start,end,{}};++stateVersion;return;}setPad(p,sample,start,end);
+}
+bool BetongProcessor::isPadLocked(int p) const {
+    if(padLocks[(size_t)p]) return true;
+    const auto pat=getPattern(); for(auto& l:pat.lanes)if(l.pad==p && l.lock)return true; return false;
+}
+void BetongProcessor::togglePadLock(int p){padLocks[(size_t)p]=!padLocks[(size_t)p]; ++stateVersion;}
+bool BetongProcessor::stepPad(int p,int direction){
+    if(isPadLocked(p))return false;
+    auto info=getPadLayer(p,editLayer); const auto src=info.sample?info.sample->source:info.missing;
+    if(src.startsWith("builtin:")) {const auto id=src.substring(8);auto names=builtIn->getNamesInCategory(BuiltInLibrary::categoryOf(id));if(names.isEmpty())return false; const auto i=(juce::jmax(0,names.indexOf(id))+direction+names.size())%names.size();if(auto snd=builtIn->get(names[i])){pushUndo();setPadLayer(p,editLayer,snd);return true;}return false;}
+    auto files=scanSampleFolders(); if(juce::File::isAbsolutePath(src)){auto direct=juce::File(src).getParentDirectory().findChildFiles(juce::File::findFiles,false,audioWildcard);for(auto& f:direct)if(!files.contains(f)&&files.size()<5000)files.add(f);}
+    if(files.isEmpty())return false;int i=files.indexOf(juce::File(src));if(i<0)i=direction>0?-1:0;for(int k=0;k<files.size();++k){i=(i+direction+files.size())%files.size();if(auto snd=loadSampleFile(files[i],formats)){pushUndo();setPadLayer(p,editLayer,snd);return true;}}return false;
+}
+bool BetongProcessor::isSampleFavourite(int p) const {auto a=getPad(p);return a.sample && sampleFavourites.contains(a.sample->source);}
+void BetongProcessor::toggleSampleFavourite(int p){auto a=getPad(p);if(!a.sample)return;const auto src=a.sample->source;if(sampleFavourites.contains(src))sampleFavourites.removeString(src);else sampleFavourites.add(src);settings->setValue("sampleFavourites",sampleFavourites.joinIntoString("\n"));settings->saveIfNeeded();++stateVersion;}
+
 void BetongProcessor::setPadRange (int pad, int start, int end)
 {
-    auto info = getPad (pad);
-    if (info.sample) setPad (pad, info.sample, start, end);
+    auto info = getPadLayer(pad,editLayer);
+    if (info.sample) setPadLayer(pad,editLayer,info.sample,start,end);
 }
 
 bool BetongProcessor::loadFileToPad (int pad, const juce::File& file)
 {
     auto s = loadSampleFile (file, formats);
     if (! s) return false;
-    setPad (pad, s);
+    setPadLayer(pad,pad==selectedPad?editLayer:0,s);
     return true;
 }
 
 void BetongProcessor::loadBuiltInToPad (int pad, const juce::String& name)
 {
-    if (auto s = builtIn->get (name)) setPad (pad, s);
+    if (auto s = builtIn->get (name)) setPadLayer(pad,pad==selectedPad?editLayer:0,s);
 }
 
 int BetongProcessor::chopToPads (int sourcePad, int mode, float sensitivity)
@@ -575,11 +618,12 @@ void BetongProcessor::flushMidi (juce::MidiBuffer& out, int total, bool allOff)
 void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, bool chokeLane, float semi, int flags, float decayMul, float dark)
 {
     if (midiEmit) emitMidi (pad, lane, gain, offset, semi);
-    auto& slot = padSlots[(size_t) pad];
-    const Sample* s = slot.sample.load();
+    auto slot = audioPads[(size_t)pad];
+    if constexpr(kIsXL){const int mode=(int)layerModes[(size_t)pad]->load();int order[4]{0,1,2,3},n=0;for(int l=0;l<4;++l){const auto& candidate=l==0?audioPads[(size_t)pad]:audioLayers[(size_t)pad][(size_t)(l-1)];if(candidate.sample)order[n++]=l;}if(n>0&&mode>0){int i=(int)(roundRobin[(size_t)pad]++%(unsigned)n);if(mode==1){int v=juce::jlimit(1,127,juce::roundToInt(gain*127));int best=1000;for(int z=0;z<n;++z){int k=order[z],lo=(int)layerLo[(size_t)pad][(size_t)k]->load(),hi=(int)layerHi[(size_t)pad][(size_t)k]->load();if(lo>hi)std::swap(lo,hi);int dist=v<lo?lo-v:v>hi?v-hi:0;if(dist<best){best=dist;i=z;}}}int l=order[i];slot=l==0?audioPads[(size_t)pad]:audioLayers[(size_t)pad][(size_t)(l-1)];}}
+    const Sample* s = slot.sample;
     if (s == nullptr) return;
-    const int start = slot.start.load();
-    const int end = juce::jmin (slot.end.load(), s->data.getNumSamples());
+    const int start = slot.start;
+    const int end = juce::jmin (slot.end, s->data.getNumSamples());
     if (end - start < 4) return;
 
     for (auto& v : voices)
@@ -610,8 +654,10 @@ void BetongProcessor::startVoice (int pad, int lane, float gain, int offset, boo
 
     Voice v;
     v.s = s; v.start = start; v.end = end; v.pad = pad; v.lane = lane;
+    if constexpr(kIsXL){v.route=directRoute[(size_t)pad];if(v.route>0)directHit[(size_t)pad]=true;}
     v.inc = std::exp2 (semis / 12.0) * s->sampleRate / sr * (reverse ? -1.0 : 1.0);
     v.pos = reverse ? (double) end - 1.001 : (double) start;
+    if(modernQuality.load()&&std::abs(v.inc)>1.05)v.pitchBand=PitchTable::band(v.inc);
     v.gain = gain * juce::Decibels::decibelsToGain (prm.vol->load(), -30.0f);
     {
         const float pan = prm.pan->load();
@@ -644,7 +690,8 @@ void BetongProcessor::renderVoices (int numSamples)
     for (auto& v : voices)
     {
         if (v.s == nullptr) continue;
-        auto& out = laneBufs[(size_t) v.lane];
+        const int route=directRoute[(size_t)v.pad];
+        auto& out=route>0 ? directBufs[(size_t)v.pad] : laneBufs[(size_t)v.lane];
         float* oL = out.getWritePointer (0);
         float* oR = out.getWritePointer (1);
         const float* inL = v.s->data.getReadPointer (0);
@@ -668,6 +715,7 @@ void BetongProcessor::renderVoices (int numSamples)
             };
             float l = herm (inL[i0], inL[idx], inL[i2], inL[i3]);
             float r = herm (inR[i0], inR[idx], inR[i2], inR[i3]);
+            if(v.pitchBand>=0){l=pitchTable.sample(inL,lo,hi,idx,fr,v.pitchBand);r=pitchTable.sample(inR,lo,hi,idx,fr,v.pitchBand);}
             if (v.dark > 0.0f)
             {
                 v.lpL += (l - v.lpL) * v.lpC; v.lpR += (r - v.lpR) * v.lpC;
@@ -1177,6 +1225,16 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     juce::ScopedNoDenormals noDenormals;
     const int total = buffer.getNumSamples();
     buffer.clear();
+    if(!licenceUnlocked()){midi.clear();return;}
+    if constexpr(kIsXL){for(int i=0;i<kDirectOutputs;++i)directEnabled[(size_t)i]=getBus(false,i+1)->isEnabled();for(int p=0;p<kPads;++p){int r=(int)padOutputParam[(size_t)p]->load();directRoute[(size_t)p]=(r>0&&r<=kDirectOutputs&&directEnabled[(size_t)(r-1)])?r:0;}}
+    {
+        const juce::SpinLock::ScopedTryLockType guard (padLock);
+        if (guard.isLocked()) for (int p=0; p<kPads; ++p) {
+            const auto& owner = padOwners[(size_t)p];
+            audioPads[(size_t)p] = { owner.sample.get(), owner.start, owner.end };
+            if constexpr(kIsXL)for(int l=0;l<3;++l){auto& a=extraLayers[(size_t)p][(size_t)l];audioLayers[(size_t)p][(size_t)l]={a.sample.get(),a.start,a.end};}
+        }
+    }
 
     {   // senaste mönstren från GUI:t
         const juce::SpinLock::ScopedTryLockType tl (patternLock);
@@ -1315,7 +1373,8 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             midiEmit = false;
         }
 
-        renderVoices (n);
+        for(auto& direct:directBufs)direct.clear(0,n);
+        renderVoices(n);
 
         // ---- UTBROTT: korta händelser i takt. Bestäms av fröet och var i loopen vi är
         // (loopar över 4 takter, nytt var 16:e takt), helst mellan slagen så kicken får stå.
@@ -1440,6 +1499,13 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             const float pan = prm.pan->load();
             const float gl = vol * std::cos ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.4142f;
             const float gr = vol * std::sin ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.4142f;
+            // XL direct outputs are isolated from the master dry mix, but retain pad processing
+            // and selected lane filter, drive, crush, volume, pan and modulation. Global FX sends
+            // stay on master-routed sounds; direct outs are ready for a DAW's own sends.
+            if constexpr(kIsXL)for(int p=0;p<kPads;++p)if(directRoute[(size_t)p]>0 && laneForPad(p)==li){
+                auto& chain=directChains[(size_t)p];auto& db=directBufs[(size_t)p];if(directHit[(size_t)p])chain.trigger(laneTrigAmount[(size_t)li]);chain.process(db,n,cp);
+                auto bus=getBusBuffer(buffer,false,directRoute[(size_t)p]);bus.addFrom(0,done,db,0,0,n,gl*.5f);bus.addFrom(1,done,db,1,0,n,gr*.5f);directHit[(size_t)p]=false;
+            }
             float sa = prm.sendA->load();
             const float sb = prm.sendB->load();
             if (laneMotor) sa = juce::jmax (sa, throwEnv[(size_t) li] * 0.9f * ms.dub);   // dub-kast
@@ -1459,6 +1525,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                 bM[i] += 0.5f * (L + R) * sb;
             }
         }
+        if constexpr(kIsXL)for(int p=0;p<kPads;++p)if(directRoute[(size_t)p]>0&&laneForPad(p)==kLanes){auto bus=getBusBuffer(buffer,false,directRoute[(size_t)p]);auto& db=directBufs[(size_t)p];bus.addFrom(0,done,db,0,0,n,.5f);bus.addFrom(1,done,db,1,0,n,.5f);directHit[(size_t)p]=false;}
         // direktbussen (pads som inte ligger på något spår)
         buffer.addFrom (0, done, laneBufs[kLanes], 0, 0, n);
         buffer.addFrom (1, done, laneBufs[kLanes], 1, 0, n);
@@ -1480,7 +1547,7 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
                        pDFreeze->load() > 0.5f);
         // rumble
         rumble.process (sendB.getReadPointer (0), rumbleOut.getWritePointer (0), n,
-                        pRSize->load(), pRDrive->load(), pRCut->load(), pRDuck->load(), beatSec);
+                        pRSize->load(), pRDrive->load(), pRCut->load(), pRDuck->load(), beatSec,modernQuality.load());
 
         const float glowM = pGlow->load();
         float dRet = juce::jmin (1.0f, pDRet->load() + glowM * 0.25f);
@@ -1515,7 +1582,8 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
             const float c = 1.0f - std::exp (-2.0f * juce::MathConstants<float>::pi * 12000.0f / (float) sr);
             const float mix = juce::jmin (1.0f, glue * 1.5f);
             float* ch[2] = { outL, outR };
-            for (int k = 0; k < 2; ++k)
+            if(modernQuality.load()){for(int i=0;i<n;++i){const float l=outL[i],r=outR[i];float y[2]{};for(int k=0;k<2;++k){const float x=ch[k][i];const float driven=masterGlue[k].tanhShape(x,drive,bias)*norm;glueLp[k]+=(driven-glueLp[k])*c;y[k]=x+(glueLp[k]-x)*mix;}const float gain=glueMatch.apply(l,r,y[0],y[1],true);outL[i]=y[0]*gain;outR[i]=y[1]*gain;}}
+            else for (int k = 0; k < 2; ++k)
                 for (int i = 0; i < n; ++i)
                 {
                     const float y = (std::tanh (ch[k][i] * drive + bias) - offs) * norm;
@@ -1569,8 +1637,14 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
         for (int i = 0; i < n; ++i)
         {
-            outL[i] = (clip > 0.01f ? fastTanh (outL[i] * clipG) * clipNorm : juce::jlimit (-1.0f, 1.0f, outL[i])) * outGain;
-            outR[i] = (clip > 0.01f ? fastTanh (outR[i] * clipG) * clipNorm : juce::jlimit (-1.0f, 1.0f, outR[i])) * outGain;
+            if (modernQuality.load(std::memory_order_relaxed)) {
+                // No forced hard clipping in the dry path; driven gain is slope-matched.
+                auto shape=[&](float x,int ch){if(clip<=.01f){masterClip[ch].track(x);return x;}return x+(masterClip[ch].tanhShape(x,clipG)/clipG-x)*clip;};
+                outL[i]=shape(outL[i],0)*outGain;outR[i]=shape(outR[i],1)*outGain;
+            } else {
+                outL[i]=(clip>.01f?fastTanh(outL[i]*clipG)*clipNorm:juce::jlimit(-1.f,1.f,outL[i]))*outGain;
+                outR[i]=(clip>.01f?fastTanh(outR[i]*clipG)*clipNorm:juce::jlimit(-1.f,1.f,outR[i]))*outGain;
+            }
         }
 
         // FÅNGA: det som spelas går hela tiden in på ett band (20 s)
@@ -1639,12 +1713,13 @@ void BetongProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         motorSection.store (w.section);
         motorLaneMask.store (motorMask (seq, (juce::int64) std::floor (bar)));
     }
-    else motorLaneMask.store (0xFF);
+    else motorLaneMask.store ((1<<kLanes)-1);
 
     // MIDI UT: bara sekvenserns slag går ut (inkommande MIDI ekas inte). Stannar transporten släpps alla toner.
     midiOutBuf.clear();
     flushMidi (midiOutBuf, total, ! sequencing);
     midi.swapWith (midiOutBuf);
+    for (size_t i=0;i<voices.size();++i) voiceUses[i].store(voices[i].s, std::memory_order_release);
 
     if (useInternal)
         internalPpq += (double) total / (sr * beatSec);
@@ -2043,10 +2118,11 @@ void BetongProcessor::copySceneTo (int target)
 void BetongProcessor::applyKit (int index)
 {
     lastSlapp = {};
+    editLayer=0;
     index = juce::jlimit (0, kNumKits - 1, index);
     for (int p = 0; p < kPads; ++p)
     {
-        loadBuiltInToPad (p, kKits[index].pads[p]);
+        if(auto* name=kKits[index].pads[p])loadBuiltInToPad(p,name);else if(p>=16){auto base=juce::String(kKits[index].pads[p%16]);auto names=builtIn->getNamesInCategory(BuiltInLibrary::categoryOf(base));if(!names.isEmpty()){auto idx=juce::jmax(0,names.indexOf(base));auto pick=names[(idx+1+p/16)%names.size()];loadBuiltInToPad(p,pick);}}
         setParam (padId (p, "pitch"), 0.0f);
         setParam (padId (p, "decay"), 1.0f);
         setParam (padId (p, "rev"), 0.0f);
@@ -2197,27 +2273,53 @@ bool BetongProcessor::undoRandom()
 
 void BetongProcessor::randomKit()
 {
-    pushUndo();
+    pushUndo();editLayer=0;
     juce::Random rng;
     const float crazy = getParam ("crazy");
-    static const char* betongCats[kPads] = { "K", "K", "H", "H", "C", "C", "P", "P", "P", "P", "P", "P", "B", "S", "L", "X" };
-    static const char* smidetCats[kPads] = { "K", "K", "H", "H", "C", "C", "F", "F", "F", "F", "F", "F", "B", "F", "F", "F" };
+    static const char* betongCats[16] = { "K", "K", "H", "H", "C", "C", "P", "P", "P", "P", "P", "P", "B", "S", "L", "X" };
+    static const char* smidetCats[16] = { "K", "K", "H", "H", "C", "C", "F", "F", "F", "F", "F", "F", "B", "F", "F", "F" };
     const char* const* roleCats = kIsSmidet ? smidetCats : betongCats;
     static const char* wild[] = { "P", "X", "V", "S", "L", "T", "H" };
     const auto pat = getPattern();
+    const auto userFiles = samplePool!=0 ? scanSampleFolders() : juce::Array<juce::File>();
+    juce::StringArray used;
+    for (int p=0;p<kPads;++p) if(isPadLocked(p)) { auto info=getPad(p); if(info.sample) used.add(info.sample->source); }
+    auto userRole=[](juce::String n)->juce::String {
+        n=n.toLowerCase(); auto has=[&](std::initializer_list<const char*> names){for(auto* x:names)if(n.contains(x))return true;return false;};
+        if(has({"kick","bassdrum","bass drum","bd_"}))return "K";
+        if(has({"snare","clap","rim","sd_"}))return "C";
+        if(has({"hihat","hat","cymbal","ride"}))return "H";
+        if(has({"bongo","conga","perc","tom","shaker","tamb","wood"}))return "P";
+        if(has({"bass","sub","808"}))return "B";
+        if(has({"stab","chord","pad"}))return "S";
+        if(has({"lead","arp","acid","synth"}))return "L";
+        if(has({"vox","voice","vocal"}))return "V";
+        if(has({"texture","drone","noise","ambient"}))return "T";
+        if(has({"fx","effect","riser","sweep"}))return "X";
+        return {};
+    };
+    const double bpm=currentBpm.load();
+    auto nearTempo=[&](juce::String n){ n=n.toLowerCase(); for(int i=0;i<n.length();++i) if(juce::CharacterFunctions::isDigit(n[i])) { int j=i;while(j<n.length()&&juce::CharacterFunctions::isDigit(n[j]))++j;const int v=n.substring(i,j).getIntValue();if(v>=80&&v<=190&&n.substring(j).trimStart().startsWith("bpm"))return std::abs(v-bpm)<=bpm*.07; i=j-1; } return true;};
     for (int p = 0; p < kPads; ++p)
     {
         bool locked = false;
         for (auto& l : pat.lanes) if (l.lock && l.pad == p) locked = true;
+        locked |= padLocks[(size_t)p];
         if (locked) continue;
 
-        juce::String cat = roleCats[p];
+        juce::String cat = roleCats[p%16];
         if (p == 14 && rng.nextBool()) cat = "T";
         if (p == 15 && rng.nextBool()) cat = "V";
         if (p >= 2 && rng.nextFloat() < crazy * 0.35f) cat = wild[rng.nextInt (7)];
-        auto names = builtIn->getNamesInCategory (cat);
-        if (names.isEmpty()) continue;
-        loadBuiltInToPad (p, names[rng.nextInt (names.size())]);
+        juce::StringArray pool;
+        if(samplePool!=1) for(auto& n:builtIn->getNamesInCategory(cat)) if(!used.contains("builtin:"+n)) pool.add("builtin:"+n);
+        if(samplePool!=0) for(auto& f:userFiles) if(userRole(f.getFullPathName())==cat && nearTempo(f.getFileNameWithoutExtension()) && !used.contains(f.getFullPathName())) {
+           const auto path=f.getFullPathName(); pool.add(path); if(sampleFavourites.contains(path)){pool.add(path);pool.add(path);}
+        }
+        // If a user-only role has no candidate, keep its existing sound instead of substituting an unrelated sample.
+        bool loaded=false;
+        while(!pool.isEmpty()) { const auto chosen=pool[rng.nextInt(pool.size())]; pool.removeString(chosen); if(chosen.startsWith("builtin:")){if(auto snd=builtIn->get(chosen.substring(8))){setPad(p,snd);loaded=true;}} else loaded=loadFileToPad(p,juce::File(chosen));if(loaded){used.add(chosen);break;} }
+        if(!loaded)continue;
 
         float pitch = 0.0f;
         if (p >= 2 && rng.nextFloat() < crazy * 0.4f)
@@ -2236,7 +2338,7 @@ void BetongProcessor::randomKit()
 // mot reglerna för rollen. Det som skulle låta knas förkastas och slumpas om.
 static mh::Role roleForPad (int pad)
 {
-    switch (pad)
+    switch (pad%16)
     {
         case 0: case 1:   return mh::Role::Kick;
         case 2: case 3: case 11: return mh::Role::Tick;
@@ -2268,7 +2370,7 @@ void BetongProcessor::randomPattern()
     const float crazy = getParam ("crazy");
     Pattern p = getPattern();
 
-    static const int lanePads[kLanes][3] = { { 0, 0, 0 }, { 2, 2, 11 }, { 4, 5, 10 }, { 8, 9, 10 },
+    static const int lanePads[8][3] = { { 0, 0, 0 }, { 2, 2, 11 }, { 4, 5, 10 }, { 8, 9, 10 },
                                              { 6, 7, 8 }, { 3, 3, 11 }, { 12, 12, 12 }, { 13, 14, 15 } };
 
     for (int li = 0; li < kLanes; ++li)
@@ -2278,11 +2380,12 @@ void BetongProcessor::randomPattern()
         const bool keepMute = lane.mute;
         lane = Lane {};
         lane.mute = keepMute;
-        lane.pad = lanePads[li][rng.below (3)];
+        lane.pad = lanePads[li%8][rng.below(3)]+(li>=8?16:0);
         const mh::Role role = roleForPad (lane.pad);
 
         if (role == mh::Role::Kick)   // kicken håller golvet
         {
+            if(li>=8){setStepsFromString(lane,"..............g.");lane.steps[14].prob=45;continue;}
             setStepsFromString (lane, "X...x...x...x...");
             if (rng.chance (crazy * 0.35f)) { auto& s = lane.steps[(size_t) (rng.chance (0.5f) ? 14 : 11)]; s.on = true; s.ghost = true; s.prob = 50; }
             continue;
@@ -2290,7 +2393,7 @@ void BetongProcessor::randomPattern()
 
         const float target = roleDensity (role, lane.pad, rng);
         const bool poly = rng.chance (crazy * 0.7f) && role != mh::Role::Bas;
-        bool hits[32] {}, ghosts[32] {}, accents[32] {};
+        bool hits[kMaxSteps] {}, ghosts[kMaxSteps] {}, accents[kMaxSteps] {};
         int len = 16;
         for (int attempt = 0; attempt < 16; ++attempt)
         {
@@ -2323,7 +2426,7 @@ void BetongProcessor::randomPattern()
                 mh::euclid (h, len, rng.below (len), hits);
                 if (role == mh::Role::Tick && hits[0])   // hats undviker ettan: offbeat-känsla
                 {
-                    bool tmp[32] {};
+                    bool tmp[kMaxSteps] {};
                     for (int k = 0; k < len; ++k) tmp[(k + 2) % len] = hits[k];
                     std::copy (tmp, tmp + len, hits);
                 }
@@ -2439,9 +2542,9 @@ juce::Array<juce::File> BetongProcessor::scanSampleFolders() const
     {
         const juce::File folder (path);
         if (! folder.isDirectory()) continue;
-        for (const auto& entry : juce::RangedDirectoryIterator (folder, true, audioWildcard, juce::File::findFiles))
+        for (const auto& entry : juce::RangedDirectoryIterator (folder, true, audioWildcard, juce::File::findFiles, juce::File::FollowSymlinks::no))
         {
-            result.add (entry.getFile());
+            if (!result.contains(entry.getFile())) result.add (entry.getFile());
             if (result.size() >= 5000) return result;
         }
     }
@@ -2467,9 +2570,11 @@ juce::ValueTree BetongProcessor::buildState()
     {
         auto info = getPad (p);
         juce::ValueTree pad ("PAD");
-        pad.setProperty ("source", info.sample ? info.sample->source : juce::String(), nullptr);
+        pad.setProperty ("source", info.sample ? info.sample->source : info.missing, nullptr);
+        pad.setProperty ("locked", padLocks[(size_t)p], nullptr);
         pad.setProperty ("start", info.start, nullptr);
         pad.setProperty ("end", info.end, nullptr);
+        if constexpr(kIsXL)for(int layer=1;layer<=3;++layer){auto a=getPadLayer(p,layer);juce::ValueTree l("LAYER");l.setProperty("source",a.sample?a.sample->source:a.missing,nullptr);l.setProperty("start",a.start,nullptr);l.setProperty("end",a.end,nullptr);pad.appendChild(l,nullptr);}
         pads.appendChild (pad, nullptr);
     }
     tree.appendChild (pads, nullptr);
@@ -2505,7 +2610,9 @@ juce::ValueTree BetongProcessor::buildState()
     tree.setProperty ("kit", currentKit, nullptr);
     tree.setProperty ("patternName", currentPatternName, nullptr);
     tree.setProperty ("fx", currentFx, nullptr);
-    tree.setProperty ("version", 2, nullptr);
+    tree.setProperty ("version", 3, nullptr);
+    tree.setProperty ("modernQuality", modernQuality.load(), nullptr);
+    tree.setProperty ("samplePool", samplePool, nullptr);
     return tree;
 }
 
@@ -2513,6 +2620,8 @@ void BetongProcessor::restoreState (const juce::ValueTree& tree)
 {
     if (! tree.hasType (apvts.state.getType())) return;
 
+    modernQuality.store((bool)tree.getProperty("modernQuality",false));
+    samplePool=juce::jlimit(0,2,(int)tree.getProperty("samplePool",2));
     auto paramsOnly = tree.createCopy();
     paramsOnly.removeChild (paramsOnly.getChildWithName ("PADS"), nullptr);
     paramsOnly.removeChild (paramsOnly.getChildWithName ("PATTERN"), nullptr);
@@ -2535,8 +2644,10 @@ void BetongProcessor::restoreState (const juce::ValueTree& tree)
         SamplePtr s;
         if (src.startsWith ("builtin:")) s = builtIn->get (src.fromFirstOccurrenceOf ("builtin:", false, false));
         else if (src.isNotEmpty() && juce::File (src).existsAsFile()) s = loadSampleFile (juce::File (src), formats);
-        if (! s) s = builtIn->get (kKits[0].pads[p]); // filen finns inte längre: fyll med standardljud
-        if (s) setPad (p, s, start, end);
+        padLocks[(size_t)p]=(bool)pad.getProperty("locked",false);
+        setPad(p,s,start,end);
+        if (!s && src.isNotEmpty()) { const juce::SpinLock::ScopedLockType guard(padLock); padOwners[(size_t)p].missing=src; padOwners[(size_t)p].start=start; padOwners[(size_t)p].end=end; }
+        if constexpr(kIsXL)for(int layer=1;layer<=3;++layer){auto n=pad.getChild(layer-1);auto source=n.getProperty("source").toString();SamplePtr ls;if(source.startsWith("builtin:"))ls=builtIn->get(source.substring(8));else if(juce::File::isAbsolutePath(source))ls=loadSampleFile(juce::File(source),formats);setPadLayer(p,layer,ls,(int)n.getProperty("start",0),(int)n.getProperty("end",-1));if(!ls&&source.isNotEmpty()){const juce::SpinLock::ScopedLockType guard(padLock);extraLayers[(size_t)p][(size_t)(layer-1)].missing=source;}}
     }
 
     auto sc = tree.getChildWithName ("SCENES");
@@ -2679,6 +2790,36 @@ juce::String BetongProcessor::laddaKod (const juce::String& text)
     return juce::String::fromUTF8 ("Koden är laddad") + svar;
 }
 
+juce::Result BetongProcessor::exportBank(const juce::File& dir) {
+    if(dir.exists())return juce::Result::fail("Choose a new bank folder; existing folders are never overwritten.");
+    if(!dir.createDirectory().wasOk())return juce::Result::fail("Cannot create bank folder.");
+    auto assets=dir.getChildFile("Samples"); if(!assets.createDirectory().wasOk())return juce::Result::fail("Cannot create Samples.");
+    auto tree=buildState();auto pads=tree.getChildWithName("PADS");
+    for(int p=0;p<pads.getNumChildren();++p){auto pad=pads.getChild(p);for(int layer=0;layer<=pad.getNumChildren();++layer){auto node=layer==0?pad:pad.getChild(layer-1);auto source=node.getProperty("source").toString();
+        if(source.isEmpty()||source.startsWith("builtin:"))continue;
+        if(!juce::File::isAbsolutePath(source))return juce::Result::fail("Missing source: "+source);
+        juce::File original(source); if(!original.existsAsFile())return juce::Result::fail("Missing source: "+original.getFileName());
+        auto dest=assets.getChildFile(juce::String(p+1)+"-"+juce::String(layer+1)+original.getFileExtension());if(dest.exists()||!original.copyFileTo(dest))return juce::Result::fail("Cannot copy sample.");
+        node.setProperty("source","bank:"+dest.getFileName(),nullptr);
+    }}
+    auto xml=tree.createXml();if(!xml||!xml->writeTo(dir.getChildFile("BETONG.xml")))return juce::Result::fail("Cannot write preset bank.");
+    return juce::Result::ok();
+}
+juce::Result BetongProcessor::importBank(const juce::File& dir) {
+    auto manifest=dir.getChildFile("BETONG.xml");if(!manifest.existsAsFile()||manifest.isSymbolicLink()||manifest.getSize()>2*1024*1024)return juce::Result::fail("Invalid bank manifest.");
+    auto xml=juce::XmlDocument::parse(manifest);if(!xml)return juce::Result::fail("Invalid XML.");auto tree=juce::ValueTree::fromXml(*xml);
+    if(!tree.hasType(apvts.state.getType())||tree.getChildWithName("PADS").getNumChildren()>kPads||tree.getChildWithName("PADS").getNumChildren()<16)return juce::Result::fail("Incorrect BETONG bank.");
+    auto assets=dir.getChildFile("Samples");if(assets.isSymbolicLink())return juce::Result::fail("Invalid sample folder.");
+    auto pads=tree.getChildWithName("PADS");for(int p=0;p<pads.getNumChildren();++p){auto pad=pads.getChild(p);if(pad.getNumChildren()>(kIsXL?3:0))return juce::Result::fail("Unsupported bank layers.");for(int layer=0;layer<=pad.getNumChildren();++layer){auto node=layer==0?pad:pad.getChild(layer-1);auto src=node.getProperty("source").toString();if(src.isEmpty())continue;
+        if(src.startsWith("builtin:")){if(!builtIn->getNames().contains(src.substring(8)))return juce::Result::fail("Unknown factory sample.");continue;}
+        if(!src.startsWith("bank:"))return juce::Result::fail("Nonportable sample path.");const auto n=src.substring(5);
+        if(n.isEmpty()||n.containsAnyOf("/\\:")||n=="."||n=="..")return juce::Result::fail("Invalid relative sample path.");
+        auto f=assets.getChildFile(n);if(!f.existsAsFile()||f.isSymbolicLink()||!f.isAChildOf(assets)||f.getSize()>100*1024*1024||!loadSampleFile(f,formats))return juce::Result::fail("Missing or invalid bank sample.");
+        node.setProperty("source",f.getFullPathName(),nullptr);
+    }}
+    pushUndo();restoreState(tree);return juce::Result::ok();
+}
+
 void BetongProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     if (auto xml = buildState().createXml())
@@ -2693,11 +2834,13 @@ void BetongProcessor::setStateInformation (const void* data, int sizeInBytes)
 
 void BetongProcessor::timerCallback()
 {
-    // släpp gamla ljud när inga röster längre kan spela dem (röster lever max 40 s)
-    const auto now = juce::Time::getMillisecondCounter();
-    graveyard.erase (std::remove_if (graveyard.begin(), graveyard.end(),
-                                     [now] (auto& g) { return now - g.second > 45000; }),
-                     graveyard.end());
+    { const juce::SpinLock::ScopedLockType guard (padLock);
+      graveyard.erase(std::remove_if(graveyard.begin(),graveyard.end(),[this](const SamplePtr& p){
+        for (auto& slot : audioPads) if (slot.sample == p.get()) return false;
+        for(auto& layers:audioLayers)for(auto& slot:layers)if(slot.sample==p.get())return false;
+        for (auto& v : voiceUses) if (v.load(std::memory_order_acquire) == p.get()) return false;
+        return true;
+      }),graveyard.end()); }
     // NAV öppnas här (aldrig i ljudtråden), bara när knappen är på
     if (pNav->load() > 0.5f && ! nav.isOpen() && ! navTried) { navTried = true; navReady.store (nav.open()); }
     if (pNav->load() < 0.5f) navTried = false;

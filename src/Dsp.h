@@ -4,6 +4,8 @@
 #include <cmath>
 
 // Små DSP-byggstenar för BETONG. Allt här körs i ljudtråden: inga allokeringar.
+#include "SmoothSaturation.h"
+
 namespace betong
 {
 inline float fastTanh (float x) noexcept
@@ -267,11 +269,12 @@ public:
         hpf.setCutoff (28.0f, sr);
         tmp.setSize (2, maxBlock);
         duckEnv = 0.0f;
+        saturation.reset();
     }
 
     void kickHit() noexcept { duckEnv = 1.0f; }
 
-    void process (const float* in, float* out, int n, float size, float drive, float cutoff, float duck, double beatSec)
+    void process (const float* in, float* out, int n, float size, float drive, float cutoff, float duck, double beatSec, bool modern=false)
     {
         juce::Reverb::Parameters rp;
         rp.roomSize = 0.55f + 0.44f * size;
@@ -294,7 +297,7 @@ public:
 
         for (int i = 0; i < n; ++i)
         {
-            float x = fastTanh (t[i] * 6.0f * dg) * makeUp;
+            float x = (modern?saturation.tanhShape(t[i],6.0f*dg):fastTanh(t[i]*6.0f*dg))*makeUp;
             x = lp[0].process (x, Svf::LP);
             x = lp[1].process (x, Svf::LP);
             x = hpf.hp (x);
@@ -310,6 +313,7 @@ private:
     OnePole hpf;
     juce::AudioBuffer<float> tmp;
     float duckEnv = 0.0f;
+    SmoothSaturation saturation;
 };
 
 //==============================================================================

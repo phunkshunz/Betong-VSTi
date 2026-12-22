@@ -313,7 +313,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    static constexpr int W = 1100, H = 714;   // kompakt (förut 1280 x 944): den nedre delen i flikar
+    static constexpr int W = 1280, H = 790;   // kompakt (förut 1280 x 944): den nedre delen i flikar
 
 private:
     void timerCallback() override;
@@ -330,6 +330,14 @@ private:
     juce::ComboBox kitBox, patternBox, fxBox;
     DiceButton diceKit { "KIT" }, diceFx { "FX" }, dicePattern { utf8 ("MÖNSTER") }, diceAll { "ALLT", true };
     juce::TextButton undoButton { utf8 ("Ångra") }, playButton;
+    juce::TextButton prevPreset { "<" }, nextPreset { ">" }, saveBank { "SAVE" }, importBank { "BANK" };
+    int activePreset = 0;
+    void stepPreset (int delta);
+    juce::TextButton prevSample { "<" }, nextSample { ">" }, lockSample { "LOCK" }, favSample { "FAV" };
+    juce::ComboBox samplePoolBox, layerBox, layerModeBox, outputBox, laneBankBox, stepBankBox, padBankBox;
+    juce::TextButton mixButton {"MIX"}, velocityButton {"VEL"}, allViewButton {"ALL"};
+    void showMixer();
+
     Knob crazyKnob, swingKnob, bpmKnob;
 
     // vågform och pads
@@ -417,11 +425,11 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> gridAtt;
     std::unique_ptr<WeaveView> weave;
 
-    AboutOverlay about { BETONG_PRODUCT_NAME, juce::String::fromUTF8 (BETONG_ABOUT_LINE " · v1.2") };
+    AboutOverlay about { BETONG_PRODUCT_NAME, juce::String::fromUTF8 (BETONG_ABOUT_LINE " · v1.12.0") };
     juce::Rectangle<int> logoArea;
     int seenVersion = -1;
     int shownPad = -1, shownLane = -1;
-    juce::Rectangle<int> headerArea, waveArea, padsArea, sideArea, seqArea, fxArea[4];
+    juce::Rectangle<int> headerArea, libraryArea, waveArea, padsArea, sideArea, seqArea, fxArea[4];
 };
 
 //==============================================================================
@@ -439,4 +447,7 @@ private:
     BetongProcessor& proc;
     std::unique_ptr<BetongContent> content;
     sprak::Knapp sprakKnapp;
+    juce::TextEditor xlKey;juce::TextButton xlUnlock {"UNLOCK"};juce::Label xlStatus;
+    void updateLicenceCard();
+    juce::Component xlCard;
 };
