@@ -29,7 +29,8 @@ struct Step
     int8_t semi = 0;       // ton per steg i halvtoner (-24..+24)
     uint8_t prob = 100;    // sannolikhet i procent
     uint8_t ratchet = 1;   // 1..4 upprepningar inom steget
-    uint8_t cond = 0;      // trig-villkor (se condName), 0 = alltid
+    uint8_t cond = 0;
+    int8_t decayLock=-1, toneLock=-1, grooveLock=-1; // XL: -1 inherit, otherwise 0..100      // trig-villkor (se condName), 0 = alltid
 };
 
 // Trig-villkor à la Elektron. "1:4" = spela första varvet av fyra, "3:4" = tredje varvet.
@@ -78,6 +79,7 @@ struct Lane
     // Liv och samtal
     int life = 0;      // Game of Life på spåret: 0 av, 1 puls, 2 kaos, 3 liv (se lifeName)
     int callResp = 0;  // fråga och svar: 0 av, 1 fråga (spelar jämna block), 2 svar (udda block)
+    int timingProfile=0; // 0 inherit,1 straight,2 late,3 skip,4 swing
     int crBars = 2;    // blockets längd i takter
 };
 
@@ -238,7 +240,7 @@ inline juce::String laneToString (const Lane& l)
 {
     juce::String acc;
     for (int i = 0; i < l.length; ++i) acc += l.steps[(size_t) i].accent ? "1" : "0";
-    juce::String probs, ghosts, semis, conds;
+    juce::String probs, ghosts, semis, conds, locks;
     for (int i = 0; i < l.length; ++i)
     {
         const auto& st = l.steps[(size_t) i];
@@ -246,6 +248,7 @@ inline juce::String laneToString (const Lane& l)
         ghosts += st.ghost ? "1" : "0";
         semis += juce::String ((int) st.semi) + ",";
         conds += juce::String ((int) st.cond) + ",";
+        locks << juce::String((int)st.decayLock) << ":" << juce::String((int)st.toneLock) << ":" << juce::String((int)st.grooveLock) << ",";
     }
     return juce::StringArray { juce::String (l.pad), juce::String (l.length), juce::String (l.rate),
                                l.euclid ? "1" : "0", juce::String (l.hits), juce::String (l.rotate),
@@ -257,7 +260,8 @@ inline juce::String laneToString (const Lane& l)
                                                    juce::String (l.toneHits), juce::String (l.toneLen), juce::String (l.toneSemi),
                                                    juce::String (l.fillOf) }.joinIntoString (","),
                                conds,
-                               juce::StringArray { juce::String (l.life), juce::String (l.callResp), juce::String (l.crBars) }.joinIntoString (",") }.joinIntoString ("|");
+                               juce::StringArray { juce::String (l.life), juce::String (l.callResp), juce::String (l.crBars) }.joinIntoString (","),
+                               juce::String(l.timingProfile), locks }.joinIntoString ("|");
 }
 
 inline void laneFromString (Lane& l, const juce::String& s)
@@ -317,6 +321,13 @@ inline void laneFromString (Lane& l, const juce::String& s)
         l.life = juce::jlimit (0, kNumLife - 1, at (0, 0));
         l.callResp = juce::jlimit (0, 2, at (1, 0));
         l.crBars = juce::jlimit (1, 16, at (2, 2));
+    }
+    if constexpr(kIsXL){
+        l.timingProfile=t.size()>17?juce::jlimit(0,4,t[17].getIntValue()):0;
+        if(t.size()>18){auto locks=juce::StringArray::fromTokens(t[18],",",{});for(int i=0;i<locks.size()&&i<kMaxSteps;++i){
+            auto v=juce::StringArray::fromTokens(locks[i],":",{});if(v.size()!=3)continue;
+            auto& st=l.steps[(size_t)i];st.decayLock=(int8_t)juce::jlimit(-1,100,v[0].getIntValue());st.toneLock=(int8_t)juce::jlimit(-1,100,v[1].getIntValue());st.grooveLock=(int8_t)juce::jlimit(-1,100,v[2].getIntValue());
+        }}
     }
     if (l.euclid) applyEuclid (l);
 }

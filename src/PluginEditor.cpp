@@ -238,6 +238,15 @@ void PadGrid::showPadMenu (int pad)
                 sub.addItem (1000 + i, BuiltInLibrary::displayName (names[i]));
         m.addSubMenu (utf8 (cat.name), sub);
     }
+    if constexpr(kIsXL){
+        juce::PopupMenu source;
+        const char* modes[]={"Sample","Kick synth","Metal synth","Skin synth","Sample + kick","Sample + metal","Sample + skin"};
+        for(int i=0;i<7;++i)source.addItem(500+i,modes[i],true,(int)proc.getParam(proc.padId(pad,"sourceMode"))==i);
+        m.addSubMenu("XL SOURCE",source);
+        const char* ids[]={"hybridMix","hybridBody","hybridStrike","hybridColour","hybridDecay"};
+        const char* labels[]={"Blend","Body","Strike","Colour","Synth decay"};
+        for(int j=0;j<5;++j){juce::PopupMenu sub;for(int v=0;v<=100;v+=10)sub.addItem(600+j*20+v/10,juce::String(v)+" %",true,std::abs(proc.getParam(proc.padId(pad,ids[j]))-v/100.f)<.045f);m.addSubMenu(labels[j],sub);}
+    }
     m.addSeparator();
     m.addItem (1, utf8 ("Ladda fil..."));
     m.addItem (2, utf8 ("Hacka detta ljud till alla pads"));
@@ -246,6 +255,10 @@ void PadGrid::showPadMenu (int pad)
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
                      [this, pad, names] (int r)
                      {
+                         if constexpr(kIsXL){
+                             if(r>=500&&r<=506){proc.setParam(proc.padId(pad,"sourceMode"),float(r-500));proc.triggerPad(pad);return;}
+                             if(r>=600&&r<700){const char* ids[]={"hybridMix","hybridBody","hybridStrike","hybridColour","hybridDecay"};const int j=(r-600)/20,v=(r-600)%20;if(j<5&&v<=10){proc.setParam(proc.padId(pad,ids[j]),v/10.f);proc.triggerPad(pad);}return;}
+                         }
                          if (r >= 1000) { proc.loadBuiltInToPad (pad, names[r - 1000]); proc.triggerPad (pad); }
                          else if (r == 1)
                          {
@@ -607,6 +620,12 @@ void StepGrid::showStepMenu (int s)
         cond.addItem (300 + c, utf8 (condName (c)) + utf8 (help[c]));
     }
     m.addSubMenu (utf8 ("Villkor"), cond);
+    if constexpr(kIsXL){
+        const auto step=proc.getPattern().lanes[(size_t)lane].steps[(size_t)s];
+        const char* names[]={"Decay lock","Tone lock","Groove lock"};
+        const int values[]={step.decayLock,step.toneLock,step.grooveLock};
+        for(int j=0;j<3;++j){juce::PopupMenu sub;sub.addItem(600+j*20,"Inherit",true,values[j]<0);for(int v=0;v<=100;v+=25)sub.addItem(601+j*20+v/25,juce::String(v)+" %",true,values[j]==v);m.addSubMenu(names[j],sub);}
+    }
     m.addSeparator();
     m.addItem (3, utf8 ("Töm spåret"));
     m.addItem (4, utf8 ("Fyll varje steg"));
@@ -617,6 +636,7 @@ void StepGrid::showStepMenu (int s)
         {
             l.euclid = false;
             auto& st = l.steps[(size_t) s];
+            if constexpr(kIsXL)if(r>=600&&r<660){const int j=(r-600)/20,i=(r-600)%20;const int8_t v=(int8_t)(i==0?-1:(i-1)*25);if(j==0)st.decayLock=v;else if(j==1)st.toneLock=v;else st.grooveLock=v;st.on=true;return;}
             if (r == 1) st.on = ! st.on;
             else if (r == 21) { st.on = true; st.accent = true; st.ghost = false; }
             else if (r == 22) { st.on = true; st.accent = false; st.ghost = false; }
@@ -788,9 +808,21 @@ void LaneRow::showLaneMenu()
     cr.addSeparator();
     for (int b : { 1, 2, 4, 8 }) cr.addItem (510 + b, utf8 ("Block om ") + juce::String (b) + (b == 1 ? utf8 (" takt") : utf8 (" takter")), true, l.crBars == b);
     m.addSubMenu (utf8 ("Fråga och svar"), cr);
+    if constexpr(kIsXL){
+        juce::PopupMenu timing;const char* names[]={"Inherit","Straight","Late","Skip","Swing"};
+        for(int i=0;i<5;++i)timing.addItem(600+i,names[i],true,l.timingProfile==i);
+        m.addSubMenu("Timing profile",timing);
+        juce::PopupMenu guards;const bool sound=proc.isPadLocked(l.pad);
+        guards.addItem(610,"None",true,!sound&&!l.lock);guards.addItem(611,"Sound",true,sound&&!l.lock);guards.addItem(612,"Pattern",true,!sound&&l.lock);guards.addItem(613,"Both",true,sound&&l.lock);
+        m.addSubMenu("Generation guard",guards);
+    }
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(), [this] (int r)
     {
         if (r == 0) return;
+        if constexpr(kIsXL){
+            if(r>=600&&r<=604){proc.editLane(lane,[&](Lane& x){x.timingProfile=r-600;});refresh();return;}
+            if(r>=610&&r<=613){const int mode=r-610;const auto l=proc.getPattern().lanes[(size_t)lane];if(proc.isPadLocked(l.pad)!=((mode&1)!=0))proc.togglePadLock(l.pad);proc.editLane(lane,[&](Lane& x){x.lock=(mode&2)!=0;});refresh();return;}
+        }
         proc.editLane (lane, [&] (Lane& x)
         {
             if (r >= 400 && r < 400 + kNumLife) x.life = r - 400;
@@ -1708,7 +1740,7 @@ BetongContent::BetongContent (BetongProcessor& p)
     importBank.onClick=[this,safe]{chooser=std::make_unique<juce::FileChooser>(utf8("Läs bank"));chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectDirectories,[safe](const juce::FileChooser& f){if(!safe||!f.getResult().isDirectory())return;auto r=safe->proc.importBank(f.getResult());if(r.failed())juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"BETONG",r.getErrorMessage());else safe->selectionChanged();});};
     for(auto* b:{&prevPreset,&nextPreset,&saveBank,&importBank})addAndMakeVisible(*b);
     samplePoolBox.addItem(utf8("Fabrik"),1);samplePoolBox.addItem(utf8("Egna"),2);samplePoolBox.addItem(utf8("Blandat"),3);samplePoolBox.setSelectedId(proc.getSamplePool()+1,juce::dontSendNotification);samplePoolBox.onChange=[this]{proc.setSamplePool(samplePoolBox.getSelectedId()-1);};addAndMakeVisible(samplePoolBox);
-    styleBox.addItemList({"Auto","Classic Circuits","Hypnotic minimal","Dub drift","Industrial"},1);if constexpr(kIsXL)styleBox.addItem("XL long form",6);styleBox.setSelectedId(proc.getRandomStyle()+1,juce::dontSendNotification);styleBox.onChange=[this]{proc.setRandomStyle(styleBox.getSelectedId()-1);};styleBox.setTooltip(utf8("Stil för tärningarna"));addAndMakeVisible(styleBox);
+    styleBox.addItemList({"Auto","Classic Circuits","Hypnotic minimal","Dub drift","Industrial"},1);if constexpr(kIsXL)styleBox.addItem("Polyrhythm",6);styleBox.setSelectedId(proc.getRandomStyle()+1,juce::dontSendNotification);styleBox.onChange=[this]{proc.setRandomStyle(styleBox.getSelectedId()-1);};styleBox.setTooltip(utf8("Stil för tärningarna"));addAndMakeVisible(styleBox);
     prevSample.onClick=[this]{if(proc.stepPad(proc.selectedPad,-1))selectionChanged();};nextSample.onClick=[this]{if(proc.stepPad(proc.selectedPad,1))selectionChanged();};
     lockSample.onClick=[this]{proc.togglePadLock(proc.selectedPad);selectionChanged();};favSample.onClick=[this]{proc.toggleSampleFavourite(proc.selectedPad);selectionChanged();};
     for(auto* b:{&prevSample,&nextSample,&lockSample,&favSample}) addAndMakeVisible(*b);
@@ -2295,7 +2327,7 @@ void BetongContent::paint (juce::Graphics& g)
     g.setColour(sodiumDk);g.setFont(juce::FontOptions(30.f,juce::Font::bold).withHorizontalScale(.85f));g.drawFittedText(BETONG_PRODUCT_NAME,logo.removeFromTop(30),juce::Justification::centredLeft,1,.75f);
     g.setColour (muted);
     g.setFont (juce::FontOptions (9.5f));
-    g.drawText (utf8 ("MASKINHALLEN · 1.12.1"), logo, juce::Justification::topLeft);
+    g.drawText (utf8 ("MASKINHALLEN · 1.13.0"), logo, juce::Justification::topLeft);
 
     auto bpmArea = headerArea.reduced (12, 6).removeFromRight (80);
     g.setColour (muted);

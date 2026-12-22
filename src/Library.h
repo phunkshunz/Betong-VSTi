@@ -31,6 +31,7 @@ public:
     BuiltInLibrary();
 
     const juce::StringArray& getNames() const { return names; }
+    bool hasName(const juce::String& name) const { return resourceFor.count(name)>0; }
     juce::StringArray getNamesInCategory (const juce::String& prefix) const;
     static juce::String categoryOf (const juce::String& name);
     static juce::String displayName (const juce::String& name);

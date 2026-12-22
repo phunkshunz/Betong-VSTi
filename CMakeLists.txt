@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(BETONG VERSION 1.12.1)
+project(BETONG VERSION 1.13.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,7 +52,19 @@ endif()
 
 # Ljudbiblioteket (215 ljud, 24-bit FLAC) byggs in en gång och delas av maskinerna
 file(GLOB BETONG_LIBRARY CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/library/*.flac)
-juce_add_binary_data(BetongData SOURCES ${BETONG_LIBRARY})
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(BETONG_REAL_LIBRARY "${CMAKE_CURRENT_BINARY_DIR}/real-groove-library")
+set(REAL_GROOVES_STAMP "${BETONG_REAL_LIBRARY}/generated.stamp")
+if(NOT EXISTS "${REAL_GROOVES_STAMP}" OR "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_real_grooves.py" IS_NEWER_THAN "${REAL_GROOVES_STAMP}")
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_real_grooves.py" "${BETONG_REAL_LIBRARY}"
+        RESULT_VARIABLE REAL_GROOVES_RESULT)
+    if(NOT REAL_GROOVES_RESULT EQUAL 0)
+        message(FATAL_ERROR "Original sample generation failed")
+    endif()
+    file(TOUCH "${REAL_GROOVES_STAMP}")
+endif()
+file(GLOB BETONG_REAL_SAMPLES "${BETONG_REAL_LIBRARY}/*.wav")
+juce_add_binary_data(BetongData SOURCES ${BETONG_LIBRARY} ${BETONG_REAL_SAMPLES})
 
 function(betong_add_machine target product code bundle about tagline pattern)
     # Linux: bygg även LV2

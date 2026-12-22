@@ -4,6 +4,7 @@
 #include <deque>
 #include "Dsp.h"
 #include "PitchInterpolation.h"
+#include "HybridDrum.h"
 #include "Pattern.h"
 #include "Motor.h"
 #include "Library.h"
@@ -194,6 +195,7 @@ private:
     struct Voice
     {
         const betong::Sample* s = nullptr;
+        betong::HybridDrum hybrid;
         double pos = 0, inc = 1;
         int start = 0, end = 0, delay = 0, lane = 0, pad = 0, route = 0, pitchBand = -1;
         float gain = 1, gl = 1, gr = 1, amp = 1, decayCoef = 1, fade = 1, fadeStep = 0;
@@ -229,6 +231,8 @@ private:
                          const betong::Step& st, const FricKnobs& fk) const;
 
     juce::SharedResourcePointer<betong::BuiltInLibrary> builtIn;
+    betong::SamplePtr hybridSilence;
+    std::array<std::array<std::atomic<float>*,6>,betong::kPads> hybridParams{};
     std::unique_ptr<juce::PropertiesFile> settings;
 
     mutable juce::SpinLock patternLock;

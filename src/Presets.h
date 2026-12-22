@@ -10,7 +10,7 @@ namespace betong
 {
 struct KitPreset { const char* name; const char* pads[32]; const char* group = nullptr; };
 
-constexpr KitPreset kKits[] = {
+constexpr KitPreset legacyKits[] = {
     { "Smedjan", { "K29_Stad_Kick_F", "F06_Slagga_Tung", "H23_Smideshat", "H24_Smide_Open", "C15_Clap_Clean", "C17_Snare_909_Clean", "F13_Ror_Stort", "F14_Rorslag_Kort", "F01_Stad_F", "F02_Stad_Ab", "P48_Hammarknack", "F08_Kedja", "B21_Techno_Bas_F", "F12_Gjutklocka_F", "F04_Stad_Lag_F", "F10_Hardning" }, "Smedja" },
     { "Järnverket", { "K25_Hardgroove_Tight", "K28_Lang_Svans_F", "H23_Smideshat", "H24_Smide_Open", "C16_Clap_Wide_Room", "C18_Snare_Fat", "F06_Slagga_Tung", "F13_Ror_Stort", "F05_Hammare_Stal", "F15_Skrot", "C19_Rim_909", "F08_Kedja", "B13_Growl_Bass_F", "S12_Industrial_Stab_Fm", "T10_Machine_Room", "X12_Impact_Steel" }, "Smedja" },
     { "Klockgjuteriet", { "K24_Berlin_Deep_F", "K28_Lang_Svans_F", "H18_Closed_Tight", "H24_Smide_Open", "C15_Clap_Clean", "C17_Snare_909_Clean", "F04_Stad_Lag_F", "F13_Ror_Stort", "F12_Gjutklocka_F", "F03_Stad_C", "P47_Clave_Clean", "H22_Shaker_Clean", "B20_Sub_Sine_F", "S08_Minor_Ring_Fm", "T05_Metal_Drone_F", "F11_Blasbalg" }, "Smedja" },
@@ -72,13 +72,13 @@ constexpr KitPreset kKits[] = {
     { "XL · Quiet Room", { "K04_Minimal_Tight", "K19_Tech_House", "H17_Closed_Clean", "H09_Hard_Closed_Dist", "C17_Snare_909_Clean", "C13_Clap_Tight_Room", "P16_Spring_Thud", "P23_Bongo_High", "P27_Conga_Mute", "P06_Wood", "P11_Conga_Low", "H12_Hat_Tape_909", "B02_Offbeat_F", "S09_Fifths_Stab_F", "L02_Saw_Seq_F_130", "X04_Crash_Reverse", "K25_Hardgroove_Tight", "K20_Round_Deep_F", "H08_Open_Long_Metal", "H22_Shaker_Clean", "C02_Clap_Gated", "C03_Snare_Tight", "P07_Woodblock_6bit", "P13_Cowbell_Dark", "P25_Conga_Slap", "P30_Djembe_Slap", "P14_Clave", "H11_Ride_Crunch", "B09_Pluck_Bass_F", "S10_Skew_Detuned_Fm", "L06_Square_Lead_F", "X05_Zap_Down" }, "XL minimal" },
 #endif
 };
-constexpr int kNumKits = (int) (sizeof (kKits) / sizeof (kKits[0]));
+constexpr int kNumLegacyKits = (int) (sizeof (legacyKits) / sizeof (legacyKits[0]));
 
 // Mönster: upp till 8 spår, "pad:takt:steg". takt = 16, 8, 16T, 32, 5, 7.
 // Steg: . av, x på, X accent, o 50 %, p 25 %, 2/3/4 ratchet. Eller e:träffar:längd:rotation.
 struct PatternPreset { const char* name; float swing; const char* lanes[16]; const char* group = nullptr; };
 
-constexpr PatternPreset kPatterns[] = {
+constexpr PatternPreset legacyPatterns[] = {
     { "Grund 130", 0.05f, { "1:16:X...x...x...x...", "3:16:..x...x...x...x.", "4:16:..X...X...X...X.", "5:16:....x.......x...", "12:16:xgxgxgxgxgxgxgxg", "11:16:...x..x....x..x.", "13:16:..x...x...x...x.:n0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0", nullptr }, "Techno" },
     { "Grund Rullande", 0.05f, { "1:16:X...x...x...x...", "3:16:gxXxgxXxgxXxgxXx", "4:16:..X...X...X...X.", "5:16:....x.......x...", "13:16:.xxx.xxx.xxx.xxx:n0,0,0,0,0,0,12,0,0,0,0,0,0,0,10,0", nullptr }, "Techno" },
     { "Lagerlokal", 0.0f, { "1:16:X...x...x...x...", "3:16:gxXggxXxgxXggxXx", "4:16:..X...X...X...o.", "5:16:....x.......x...", "11:16:..x..x..x..x..x.", "9:16:....x..x......x.", nullptr }, "Techno" },
@@ -309,7 +309,7 @@ constexpr PatternPreset kPatterns[] = {
     { "XL Long Form 12", 0.155f, { "1:16:X...x...x...x...X...x...x...x...X...x...x...x...X...x...x...x...X...x...x...x...X...x...x...x...X...x...x...x...X...x...x...x...", "3:16:e:15:32:0", "5:16:e:6:32:5", "9:16:e:6:14:4", "7:16:e:3:27:2", "4:16:e:9:32:7", "13:16:e:11:32:3", "14:16:e:5:128:33", "17:16:.............................................................................................................................g..", "19:16:e:14:49:3", "21:16:e:5:48:19", "25:16:e:7:31:11", "24:16:e:6:32:22", "20:16:e:4:64:44", "29:16:e:6:128:55", "30:16:e:4:128:77" }, "XL Arrangement" },
 #endif
 };
-constexpr int kNumPatterns = (int) (sizeof (kPatterns) / sizeof (kPatterns[0]));
+constexpr int kNumLegacyPatterns = (int) (sizeof (legacyPatterns) / sizeof (legacyPatterns[0]));
 
 // Effekt-presets. Siffersträngar = ett värde per spår (0..9). Spår 1 är nästan alltid kicken.
 // delay: 0=1/8 1=1/8 punkt 2=3/16 3=1/8T 4=5/16 5=1/4
@@ -323,7 +323,7 @@ struct FxPreset
     const char* group = nullptr;
 };
 
-constexpr FxPreset kFx[] = {
+constexpr FxPreset legacyFx[] = {
     // Rumble
     { "Betonggolv Rumble", 2, 0.45f, 0.4f, 0.1f, 0.25f, 0.85f, 0.5f, 100.0f, 0.9f, 0.85f, 0.35f, 0, "00000000", "90000000", "00000000", "30000000", "00000000", "Rumble" },
     { "Källar-Rumble", 2, 0.4f, 0.3f, 0.0f, 0.2f, 0.6f, 0.7f, 80.0f, 0.95f, 0.8f, 0.5f, 0, "00000000", "90000000", "00000000", "20000000", "00000000", "Rumble" },
@@ -388,5 +388,6 @@ constexpr FxPreset kFx[] = {
     { "Dimhamn", 2, 0.75f, 0.3f, 0.45f, 0.65f, 0.8f, 0.3f, 90.0f, 0.8f, 0.6f, 0.2f, 0, "00009900", "80000000", "00000000", "00000000", "00000000", "Techno" },
     { "Djuphavet", 5, 0.8f, 0.25f, 0.35f, 0.6f, 1.0f, 0.35f, 80.0f, 0.7f, 0.7f, 0.2f, 0, "00009990", "90000000", "00000000", "00000000", "00000000", "Techno" },
 };
-constexpr int kNumFx = (int) (sizeof (kFx) / sizeof (kFx[0]));
+constexpr int kNumLegacyFx = (int) (sizeof (legacyFx) / sizeof (legacyFx[0]));
+#include "RealGrooves.h"
 } // namespace betong

@@ -22,6 +22,8 @@ jobs:
           xvfb-run -a ./build/BetongXLPanelCheck
       - uses: actions/upload-artifact@v4
         with:
-          name: BETONG-native-1.12.0
-          path: BETONG*.png
+          name: BETONG-native-1.13.0
+          path: |
+            BETONG*.png
+            BETONG*.wav
           if-no-files-found: error

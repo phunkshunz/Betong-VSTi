@@ -11,10 +11,10 @@ BuiltInLibrary::BuiltInLibrary()
     {
         const char* res = BinaryData::namedResourceList[i];
         const juce::String file (BinaryData::getNamedResourceOriginalFilename (res));
-        if (! file.endsWithIgnoreCase (".flac"))
+        if (! file.endsWithIgnoreCase (".flac") && !file.endsWithIgnoreCase(".wav"))
             continue;
         const auto name = file.upToLastOccurrenceOf (".", false, false);
-        names.add (name);
+        if (name.contains("RG") && file.endsWithIgnoreCase(".wav")) names.add (name);
         resourceFor[name] = res;
     }
     names.sortNatural();

@@ -5,6 +5,9 @@
 
 // Små DSP-byggstenar för BETONG. Allt här körs i ljudtråden: inga allokeringar.
 #include "SmoothSaturation.h"
+#ifndef BETONG_XL
+#define BETONG_XL 0
+#endif
 
 namespace betong
 {
@@ -74,7 +77,7 @@ public:
     {
         sr = sampleRate;
         oversampler = std::make_unique<juce::dsp::Oversampling<float>> (
-            2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
+            2, (BETONG_XL ? 2 : 1), juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
         oversampler->initProcessing ((size_t) maxBlock);
         for (auto& f : svfA) f.reset();
         for (auto& f : svfB) f.reset();
@@ -100,7 +103,7 @@ public:
 
         juce::dsp::AudioBlock<float> block (buffer.getArrayOfWritePointers(), 2, (size_t) numSamples);
         auto up = oversampler->processSamplesUp (block);
-        const double osr = sr * 2.0;
+        const double osr = sr * (BETONG_XL ? 4.0 : 2.0);
         const int n = (int) up.getNumSamples();
         auto* L = up.getChannelPointer (0);
         auto* R = up.getChannelPointer (1);
