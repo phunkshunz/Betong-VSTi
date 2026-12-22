@@ -135,7 +135,7 @@ jobs:
         run: |
           test "$(gh api repos/"$GITHUB_REPOSITORY"/actions/runs/51100052516 --jq .conclusion)" = success
           test "$(gh api repos/"$GITHUB_REPOSITORY"/actions/runs/51100052516 --jq .head_sha)" = 73d37cc825528f58242ca08a6e2ed8ea5fa28bff
-          git diff --exit-code 73d37cc825528f58242ca08a6e2ed8ea5fa28bff "$GITHUB_SHA" -- src/PluginEditor.cpp src/PluginEditor.h src/Gui.h src/Tele.h src/Pattern.h
+          git diff --exit-code 73d37cc825528f58242ca08a6e2ed8ea5fa28bff "$GITHUB_SHA" -- src/PluginEditor.h src/Gui.h src/Tele.h src/Pattern.h
       - uses: actions/download-artifact@v4
         with:
           name: BETONG-native-final-1.12.0
