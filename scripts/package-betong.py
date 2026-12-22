@@ -40,32 +40,30 @@ printf 'Installed {name}. Restart and rescan your DAW.\\n'
   elif OS=='WIN':
    binary=dest if fmt=='CLAP' else dest/'Contents/x86_64-win'/dest.name
    data=binary.read_bytes();off=int.from_bytes(data[60:64],'little');assert data[off:off+4]==b'PE\x00\x00' and data[off+4:off+6]==b'd\x86'
-   installer=folder/'installera.bat'; installer.write_text(f'''@echo off
-setlocal
-cd /d "%~dp0"
-set "ROOT=%CommonProgramFiles%\\{fmt}"
-set "BACKUPROOT=%LOCALAPPDATA%\\Phunkshunz\\{slug}\\Backups\\{fmt}"
-set "BACKUP="
-set "PLUGIN={dest.name}"
-if not exist "%ROOT%" mkdir "%ROOT%" || goto :fail
-if not exist "%ROOT%\\%PLUGIN%" goto :copy
-set /a BACKUPINDEX=0
-:reservebackup
-set /a BACKUPINDEX+=1
-set "BACKUP=%BACKUPROOT%\\%RANDOM%-%RANDOM%-%BACKUPINDEX%"
-if exist "%BACKUP%" goto :reservebackup
-mkdir "%BACKUP%" || goto :fail
-move "%ROOT%\\%PLUGIN%" "%BACKUP%\\%PLUGIN%" >nul || goto :fail
-:copy
-'''+(f'xcopy "%PLUGIN%" "%ROOT%\\%PLUGIN%\\" /E /I /Y /Q >nul || goto :rollback\n' if artifact.is_dir() else 'copy /Y "%PLUGIN%" "%ROOT%\\%PLUGIN%" >nul || goto :rollback\n')+f'''echo Installed {name}. Restart and rescan your DAW.
-exit /b 0
-:rollback
-if exist "%ROOT%\\%PLUGIN%\\" (rmdir /S /Q "%ROOT%\\%PLUGIN%") else (if exist "%ROOT%\\%PLUGIN%" del /Q "%ROOT%\\%PLUGIN%")
-if defined BACKUP if exist "%BACKUP%\\%PLUGIN%" move "%BACKUP%\\%PLUGIN%" "%ROOT%\\%PLUGIN%" >nul
-:fail
-echo Installation failed. Close the DAW and run this installer as Administrator if needed.
-exit /b 1
-''',newline='\r\n')
+   installer=folder/'installera.bat'
+   # Use the Windows-native file API for a repeatable, reversible, same-volume rename.
+   # No execution-policy override is used. Inline commands work with Windows PowerShell.
+   primary=(f'Contents\\x86_64-win\\{dest.name}' if artifact.is_dir() else '')
+   ps=f"""$ErrorActionPreference='Stop';
+$src=Join-Path $env:BETONG_INSTALL_SOURCE '{dest.name}';
+$root=Join-Path $env:CommonProgramFiles '{fmt}';
+$dest=Join-Path $root '{dest.name}';
+$nonce=[guid]::NewGuid().ToString('N');
+$stage=Join-Path $root ('.{slug}-stage-'+$nonce);
+$old=Join-Path $root ('.{slug}-old-'+$nonce);
+$back=Join-Path $env:LOCALAPPDATA ('Phunkshunz\\{slug}\\Backups\\{fmt}\\'+$nonce);
+$backPlugin=Join-Path $back '{dest.name}';
+$renamed=$false;$activated=$false;$installed=$false;
+function Retry([scriptblock]$Action,[string]$Label){{for($n=1;$n -le 6;$n++){{try{{& $Action;return}}catch{{if($n -eq 6){{throw}};Write-Warning ($Label+' retry '+$n+': '+$_.Exception.Message);Start-Sleep -Milliseconds (250*$n)}}}}}};
+function Verify([string]$A,[string]$B){{if('{primary}' -ne ''){{$A=Join-Path $A '{primary}';$B=Join-Path $B '{primary}'}};if((Get-FileHash -LiteralPath $A -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $B -Algorithm SHA256).Hash){{throw 'Copied plugin hash does not match'}}}};
+try{{New-Item -ItemType Directory -Force -Path $root | Out-Null;
+Write-Host 'Staging and verifying plugin';Retry {{if(Test-Path -LiteralPath $stage){{Remove-Item -LiteralPath $stage -Recurse -Force}};Copy-Item -LiteralPath $src -Destination $stage -Recurse -Force}} 'Stage copy';Verify $src $stage;
+if(Test-Path -LiteralPath $dest){{Write-Host 'Backing up previous plugin';New-Item -ItemType Directory -Force -Path $back | Out-Null;Retry {{if(Test-Path -LiteralPath $backPlugin){{Remove-Item -LiteralPath $backPlugin -Recurse -Force}};Copy-Item -LiteralPath $dest -Destination $backPlugin -Recurse -Force}} 'Backup copy';Verify $dest $backPlugin;Retry {{Rename-Item -LiteralPath $dest -NewName (Split-Path -Leaf $old)}} 'Rename previous';$renamed=$true}};
+Write-Host 'Activating staged plugin';Retry {{Rename-Item -LiteralPath $stage -NewName '{dest.name}'}} 'Activate';$activated=$true;Verify $src $dest;$installed=$true;
+if($renamed){{try{{Retry {{Remove-Item -LiteralPath $old -Recurse -Force}} 'Clear previous staged copy'}}catch{{Write-Warning ('Previous copy retained outside plugin extension: '+$old)}}}};
+Write-Host 'Installed {name}. Restart and rescan your DAW.';exit 0;
+}}catch{{[Console]::Error.WriteLine($_.Exception.Message);if($activated -and -not $installed -and (Test-Path -LiteralPath $dest)){{try{{Retry {{Rename-Item -LiteralPath $dest -NewName ('.{slug}-failed-'+$nonce)}} 'Quarantine failed install'}}catch{{[Console]::Error.WriteLine('Could not rename unverified installation: '+$_.Exception.Message)}}}};if($renamed -and -not $installed -and (Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $dest)){{try{{Retry {{Rename-Item -LiteralPath $old -NewName '{dest.name}'}} 'Restore previous'}}catch{{[Console]::Error.WriteLine('Rollback failed; verified backup at '+$back)}}}};if(Test-Path -LiteralPath $stage){{Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue}};[Console]::Error.WriteLine('Installation failed. Close the DAW and run this installer as Administrator if needed.');exit 1}}"""
+   installer.write_text('@echo off\nsetlocal\nset "BETONG_INSTALL_SOURCE=%~dp0"\npowershell.exe -NoLogo -NoProfile -NonInteractive -Command "'+''.join(ps.splitlines())+'"\nexit /b %ERRORLEVEL%\n',newline='\r\n')
    message='Close the DAW, run installera.bat as Administrator if the standard common plug-in folder requires permission, then rescan. Unsigned test binary.'
   else:
    binary=dest if fmt=='CLAP' else dest/'Contents/x86_64-linux'/(name+'.so');data=binary.read_bytes();assert data[:5]==b'\x7fELF\x02' and data[18:20]==b'>\0'
