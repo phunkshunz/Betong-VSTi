@@ -83,7 +83,12 @@ function(betong_add_machine target product code bundle about tagline pattern)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         set(PHZ_EXTRA_FORMATS LV2)
     endif()
+    set(machineVersion "${PROJECT_VERSION}")
+    if(target STREQUAL "BetongXL")
+        set(machineVersion "1.13.2")
+    endif()
     juce_add_plugin(${target}
+        VERSION "${machineVersion}"
         COMPANY_NAME "Phunkshunz Audio"
         PRODUCT_NAME "${product}"
         BUNDLE_ID "${bundle}"
@@ -210,3 +215,10 @@ if(APPLE)
   target_compile_definitions(BetongFormatHost PRIVATE JUCE_PLUGINHOST_AU=1)
 endif()
 target_link_libraries(BetongFormatHost PRIVATE juce::juce_audio_utils)
+
+# Native licensing contract check: positive synthetic fixtures only (never customer keys).
+if(BETONG_BUILD_XL)
+  add_executable(BetongXLBundleContractCheck EXCLUDE_FROM_ALL tests/BundleJuceContractTest.cpp)
+  target_compile_definitions(BetongXLBundleContractCheck PRIVATE BETONG_XL=1 JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_link_libraries(BetongXLBundleContractCheck PRIVATE juce::juce_cryptography juce::juce_data_structures juce::juce_recommended_config_flags)
+endif()

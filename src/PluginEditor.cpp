@@ -2348,7 +2348,7 @@ void BetongContent::paint (juce::Graphics& g)
     g.setColour(sodiumDk);g.setFont(juce::FontOptions(30.f,juce::Font::bold).withHorizontalScale(.85f));g.drawFittedText(BETONG_PRODUCT_NAME,logo.removeFromTop(30),juce::Justification::centredLeft,1,.75f);
     g.setColour (muted);
     g.setFont (juce::FontOptions (9.5f));
-    g.drawText (utf8 ("MASKINHALLEN · 1.13.1"), logo, juce::Justification::topLeft);
+    g.drawText (utf8 (kIsXL ? "MASKINHALLEN · 1.13.2" : "MASKINHALLEN · 1.13.1"), logo, juce::Justification::topLeft);
 
     auto bpmArea = headerArea.reduced (12, 6).removeFromRight (80);
     g.setColour (muted);
@@ -2702,7 +2702,7 @@ BetongEditor::BetongEditor (BetongProcessor& p) : AudioProcessorEditor (&p), pro
         juce::MessageManager::callAsync ([self] { if (self != nullptr) self->byggPanel(); });
     };
     addAndMakeVisible (sprakKnapp);
-    if constexpr(kIsXL){addChildComponent(xlCard);xlCard.addAndMakeVisible(xlKey);xlCard.addAndMakeVisible(xlUnlock);xlCard.addAndMakeVisible(xlStatus);xlKey.setPasswordCharacter(0x2022);xlKey.setTextToShowWhenEmpty("BETONG XL key",tema::inkSoft);xlStatus.setJustificationType(juce::Justification::centred);xlStatus.setColour(juce::Label::backgroundColourId,tema::paper);xlStatus.setColour(juce::Label::textColourId,tema::ink);xlUnlock.onClick=[this]{if(proc.activateXL(xlKey.getText())){xlKey.clear();updateLicenceCard();}else xlStatus.setText(sprak::engelska()?"Invalid key":"Ogiltig nyckel",juce::dontSendNotification);};xlKey.onReturnKey=xlUnlock.onClick;updateLicenceCard();}
+    if constexpr(kIsXL){addChildComponent(xlCard);xlCard.addAndMakeVisible(xlKey);xlCard.addAndMakeVisible(xlUnlock);xlCard.addAndMakeVisible(xlStatus);xlKey.setPasswordCharacter(0x2022);xlKey.setTextToShowWhenEmpty(sprak::engelska()?"BETONG XL or bundle key":"BETONG XL eller bundle-nyckel",tema::inkSoft);xlStatus.setJustificationType(juce::Justification::centred);xlStatus.setColour(juce::Label::backgroundColourId,tema::paper);xlStatus.setColour(juce::Label::textColourId,tema::ink);xlUnlock.onClick=[this]{if(proc.activateXL(xlKey.getText())){xlKey.clear();updateLicenceCard();}else xlStatus.setText(sprak::engelska()?"Invalid key":"Ogiltig nyckel",juce::dontSendNotification);};xlKey.onReturnKey=xlUnlock.onClick;updateLicenceCard();}
     // passa skärmen: gamla 13-tumsskärmar får en mindre start-storlek
     float scale=.75f,maxScale=1.25f;
     if(auto* d=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) {const auto a=d->userArea;maxScale=juce::jlimit(.57f,1.25f,juce::jmin((a.getWidth()-32.f)/BetongContent::W,(a.getHeight()-120.f)/BetongContent::H));scale=juce::jlimit(.57f,maxScale,juce::jmin(.75f,juce::jmin(a.getWidth()*.7f/BetongContent::W,a.getHeight()*.7f/BetongContent::H)));}

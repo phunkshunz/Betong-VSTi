@@ -4,7 +4,7 @@
 #include "Presets.h"
 #if BETONG_XL
 #include <juce_cryptography/juce_cryptography.h>
-#include "XLLicenceDigests.h"
+#include "BundleEntitlement.h"
 #endif
 #include <cstring>
 
@@ -217,7 +217,16 @@ BetongProcessor::BetongProcessor()
     settings = std::make_unique<juce::PropertiesFile> (opts);
     sampleFavourites.addTokens(settings->getValue("sampleFavourites"), "\n", {});
     sampleFavourites.removeEmptyStrings();
-    if constexpr(kIsXL)activateXL(settings->getValue("xlEntitlement"));
+#if BETONG_XL
+    // Restore legacy XL and locally saved bundle keys unchanged. A valid shared
+    // bundle entitlement is read only when this machine has not explicitly been
+    // forgotten locally; never remove a shared entitlement for other products.
+    const auto savedXL = settings->getValue("xlEntitlement");
+    xlUnlocked.store(betong::bundle::legacyValid(savedXL)
+                     || betong::bundle::bundleValid(savedXL)
+                     || (!settings->getBoolValue("xlIgnoreSharedBundle")
+                         && betong::bundle::sharedBundleValid()));
+#endif
 
     auto raw = [this] (const juce::String& id) { return apvts.getRawParameterValue (id); };
     if constexpr(kIsXL)for(int p=0;p<kPads;++p){padOutputParam[(size_t)p]=raw(padId(p,"output"));layerModes[(size_t)p]=raw(padId(p,"layerMode"));for(int l=0;l<4;++l){layerLo[(size_t)p][(size_t)l]=raw(padId(p,("vlo"+juce::String(l)).toRawUTF8()));layerHi[(size_t)p][(size_t)l]=raw(padId(p,("vhi"+juce::String(l)).toRawUTF8()));}}
@@ -273,15 +282,29 @@ BetongProcessor::BetongProcessor()
 
 bool BetongProcessor::activateXL(const juce::String& raw){
 #if BETONG_XL
-    const auto key=raw.trim().toUpperCase();if(key.isEmpty())return false;
-    auto payload=juce::String("BETONG-XL-v1:")+key;auto digest=juce::SHA256(payload.toUTF8(),(size_t)payload.getNumBytesAsUTF8()).toHexString();const auto ascii=digest.toStdString();
-    const bool valid=std::binary_search(betong::xlDigests.begin(),betong::xlDigests.end(),std::string_view(ascii));
-    if(valid){xlUnlocked.store(true);settings->setValue("xlEntitlement",key);settings->saveIfNeeded();}return valid;
+    const auto key=raw.trim().toUpperCase();
+    if(key.isEmpty())return false;
+    const bool own=betong::bundle::legacyValid(key);
+    const bool shared=betong::bundle::bundleValid(raw);
+    if(!own && !shared)return false;
+    // Keep the original legacy persistence contract, and only publish keys
+    // accepted by the canonical bundle pool to the existing shared store.
+    settings->setValue("xlEntitlement",key);
+    settings->removeValue("xlIgnoreSharedBundle");
+    settings->saveIfNeeded();
+    if(shared)betong::bundle::rememberSharedBundle(raw);
+    xlUnlocked.store(true);
+    return true;
 #else
     juce::ignoreUnused(raw);return false;
 #endif
 }
-void BetongProcessor::forgetXL(){if constexpr(kIsXL){xlUnlocked.store(false);settings->removeValue("xlEntitlement");settings->saveIfNeeded();}}
+void BetongProcessor::forgetXL(){if constexpr(kIsXL){
+    xlUnlocked.store(false);
+    settings->removeValue("xlEntitlement");
+    settings->setValue("xlIgnoreSharedBundle",true);
+    settings->saveIfNeeded();
+}}
 BetongProcessor::~BetongProcessor() { stopTimer(); }
 
 void BetongProcessor::setParam (const juce::String& id, float realValue)
