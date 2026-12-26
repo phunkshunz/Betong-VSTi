@@ -93,13 +93,61 @@ static int hybridLoopProof(){
   return 0;
 }
 // Actual processor factory grooves: no outside recordings, synth mock, or external backing.
+static int foundationProof(){
+  // Fresh factory state using the actual shipped sample library. The existing
+  // test-only unlock helper is required for XL's positive DSP fixture; native
+  // ABI hosts independently check that normal unlicensed XL remains silent.
+  REQUIRE(kNumKits==(kIsXL?32:12)&&kNumPatterns==(kIsXL?57:37)&&kNumFx==(kIsXL?13:9));
+  for (double rate:{44100.,48000.,96000.}) for(int block:{64,257,1024}){
+    BetongProcessor p;if constexpr(kIsXL)BetongTestAccess::unlock(p);
+    REQUIRE(p.getPad(0).sample&&p.getPad(0).sample->source=="builtin:KRG01_Core_Dry");
+    REQUIRE(p.getParam("midiOut")==0&&std::abs(p.getParam("out")-1.f)<.01f);
+    REQUIRE(std::abs(p.getParam("bpm")-130.f)<.01f);
+    const auto pattern=p.getPattern();REQUIRE(pattern.lanes[0].length==16);
+    for(int k=0;k<16;++k)REQUIRE(pattern.lanes[0].steps[k].on==(k%4==0));
+    p.setRateAndBufferSizeDetails(rate,block);p.prepareToPlay(rate,block);
+    p.internalPlay.store(true);AudioBuffer<float> b(2,block);MidiBuffer m;
+    const int count=(int)std::ceil(rate*8.0*60/130.0);int done=0;double sum=0;float pk=0;
+    while(done<count){b.clear();m.clear();p.processBlock(b,m);
+      for(auto e:m)REQUIRE(!e.getMessage().isNoteOn());
+      const int n=std::min(block,count-done);
+      for(int c=0;c<2;++c)for(int j=0;j<n;++j){const float v=b.getSample(c,j);REQUIRE(std::isfinite(v));pk=std::max(pk,std::abs(v));sum+=double(v)*v;}done+=n;
+    }
+    const double rms=std::sqrt(sum/(count*2));
+    REQUIRE(pk>.03f&&pk<.999f&&rms>.008&&rms<.45);
+    p.internalPlay.store(false);
+    std::cout<<"Foundation Dry actual native startup "<<rate<<" Hz / "<<block<<" samples, peak "<<pk<<", RMS "<<rms<<", no unsolicited MIDI note-on"<<std::endl;
+  }
+  BetongProcessor p;if constexpr(kIsXL)BetongTestAccess::unlock(p);
+  int found=0;for(int pi=0;pi<kNumPatterns;++pi){
+    if(juce::String::fromUTF8(kPatterns[pi].group?kPatterns[pi].group:"")!="Foundation")continue;
+    ++found;p.applyPattern(pi);const auto pattern=p.getPattern();REQUIRE(pattern.lanes[0].length==16);
+    for(int k=0;k<16;++k)REQUIRE(pattern.lanes[0].steps[k].on==(k%4==0));
+    p.setParam("bpm",130);p.setRateAndBufferSizeDetails(48000,512);p.prepareToPlay(48000,512);
+    p.internalPlay.store(true);AudioBuffer<float> b(2,512);MidiBuffer m;float pk=0;double sum=0;int count=0;
+    for(int k=0;k<350;++k){b.clear();m.clear();p.processBlock(b,m);for(auto e:m)REQUIRE(!e.getMessage().isNoteOn());
+      for(int c=0;c<2;++c)for(int j=0;j<512;++j){const float v=b.getSample(c,j);REQUIRE(std::isfinite(v));pk=std::max(pk,std::abs(v));sum+=double(v)*v;++count;}}
+    p.internalPlay.store(false);b.clear();m.clear();p.processBlock(b,m);
+    const double rms=std::sqrt(sum/count);REQUIRE(pk>.03f&&pk<.999f&&rms>.008&&rms<.45);
+    std::cout<<kPatterns[pi].name<<" native factory audio peak "<<pk<<", RMS "<<rms<<std::endl;
+  }
+  REQUIRE(found==(kIsXL?16:8));
+  // Capture real fresh editor, not a reconstruction; no fixture audio uploaded.
+  for(bool en:{true,false}){sprak::sattEngelska(en);BetongProcessor fresh;if constexpr(kIsXL)BetongTestAccess::unlock(fresh);
+    auto editor=std::unique_ptr<AudioProcessorEditor>(fresh.createEditor());REQUIRE(editor&&editor->isResizable()&&clean(*editor));
+    auto img=editor->createComponentSnapshot(editor->getLocalBounds());REQUIRE(img.isValid());
+    FileOutputStream stream(File::getCurrentWorkingDirectory().getChildFile(String(kIsXL?"BETONG_XL":"BETONG_FREE")+(en?"-FOUNDATION-EN.png":"-FOUNDATION-SV.png")));
+    REQUIRE(stream.openedOk()&&PNGImageFormat().writeImageToStream(img,stream));
+  }
+  return 0;
+}
 static int factoryProof(){
   BetongProcessor p;if constexpr(kIsXL)BetongTestAccess::unlock(p);
   REQUIRE(p.library().getNames().size()>=100);
   for(auto& n:p.library().getNames()){REQUIRE(n.contains("RG"));auto snd=p.library().get(n);REQUIRE(snd&&snd->sampleRate==48000&&snd->data.getMagnitude(0,snd->data.getNumSamples())>.02f&&snd->data.getMagnitude(0,snd->data.getNumSamples())<.9f);}
   // Legacy exact IDs remain resolvable but hidden from browser.
   REQUIRE(!p.library().getNames().contains("K22_Grund_Techno_F")&&p.library().get("K22_Grund_Techno_F"));
-  REQUIRE(kNumKits==(kIsXL?28:8)&&kNumPatterns==(kIsXL?41:29)&&kNumFx==(kIsXL?12:8));
+  REQUIRE(kNumKits==(kIsXL?32:12)&&kNumPatterns==(kIsXL?57:37)&&kNumFx==(kIsXL?13:9));
   REQUIRE(p.library().getNames().size()==(kIsXL?140:108));
   REQUIRE((p.library().get("KRGX01_Deep_Plunger")!=nullptr)==kIsXL);
   struct Recipe { const char* kit;const char* pattern;const char* fx;int bpm;const char* name; };
@@ -181,7 +229,7 @@ static int aliasProof(){
  return 0;
 }
 int main(){
- ScopedJuceInitialiser_GUI gui;REQUIRE(aliasProof()==0);REQUIRE(oversamplingProof()==0);REQUIRE(hybridLoopProof()==0);REQUIRE(factoryProof()==0);BetongProcessor p;REQUIRE(p.getBusCount(false)==(kIsXL?17:1));
+ ScopedJuceInitialiser_GUI gui;REQUIRE(foundationProof()==0);REQUIRE(aliasProof()==0);REQUIRE(oversamplingProof()==0);REQUIRE(hybridLoopProof()==0);REQUIRE(factoryProof()==0);BetongProcessor p;REQUIRE(p.getBusCount(false)==(kIsXL?17:1));
  if constexpr(kIsXL){REQUIRE(!p.licenceUnlocked());REQUIRE(!p.activateXL("invalid test key"));BetongTestAccess::unlock(p);}
  REQUIRE(kPads==(kIsXL?32:16)&&kLanes==(kIsXL?16:8)&&kMaxSteps==(kIsXL?128:32)&&kScenes==(kIsXL?8:4));
  p.setRateAndBufferSizeDetails(48000,512);p.prepareToPlay(48000,512);p.setParam("mOn",0);p.setParam("crazy",0);p.setParam("tapeglue",0);p.setParam("rRet",0);p.setParam("dRet",0);p.setParam("clip",0);p.setParam("sweep",0);p.setParam("mcrush",0);

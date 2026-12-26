@@ -194,14 +194,16 @@ void PadGrid::paint (juce::Graphics& g)
         for (int l = 0; l < kLanes; ++l) if (pat.lanes[(size_t) l].pad == i) { laneIdx = l; break; }
         const auto col = laneIdx >= 0 ? BetongColours::lane (laneIdx) : juce::Colour (0xff9b9486);
 
-        tele::metal(g,r,(i == proc.selectedPad ? sodiumDk : juce::Colour(0xff35332f)).interpolatedWith(col,flash[(size_t)i]*.7f),4.f);
+        tele::metal(g,r,(i == proc.selectedPad ? sodiumDk : juce::Colour(0xff35332f)).interpolatedWith(col,flash[(size_t)i]*.42f),4.f);
         g.setColour (i == proc.selectedPad ? sodium : line2);
         g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, i == proc.selectedPad ? 2.0f : 1.0f);
 
         auto inner = r.reduced (6.0f, 3.0f);
         if(kIsXL&&proc.showAllXL){g.setColour(tema::paperHi);g.setFont(juce::FontOptions(10.f,juce::Font::bold));g.drawFittedText(juce::String(i+1)+" "+padName(proc,i),inner.toNearestInt(),juce::Justification::centred,2,.65f);continue;}
-        g.setColour (col);
-        g.fillRoundedRectangle (inner.removeFromTop (4.0f), 2.0f);
+        const auto lamp=inner.removeFromTop (4.0f);
+        g.setColour (col.interpolatedWith(col.brighter(.55f),flash[(size_t)i]));
+        g.fillRoundedRectangle (lamp, 2.0f);
+        if(flash[(size_t)i]>.05f){g.setColour(col.brighter(.65f).withAlpha(.35f*flash[(size_t)i]));g.drawRoundedRectangle(lamp.expanded(1.f),2.5f,1.1f);}
         g.setColour (tema::paperHi.withAlpha(.8f));
         g.setFont (juce::FontOptions (9.0f));
         g.drawText ((proc.isPadLocked(i)?"L · ":"") + juce::String("PAD ") + juce::String (i + 1) + (laneIdx >= 0 ? utf8 (" · SPÅR ") + juce::String (laneIdx + 1) : juce::String()),

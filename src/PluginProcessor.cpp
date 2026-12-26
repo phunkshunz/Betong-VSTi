@@ -268,11 +268,13 @@ BetongProcessor::BetongProcessor()
         return 0;
     };
     // A restrained, reproducible dry factory groove. No automatic song motor/glitch.
-    applyKit (findIndex(kKits,kNumKits,"Dry Floor"));
-    applyPattern (findIndex(kPatterns,kNumPatterns,"Dry Floor"));
-    applyFx (findIndex(kFx,kNumFx,"Dry Reference"));
+    applyKit (findIndex(kKits,kNumKits,"Foundation Dry"));
+    applyPattern (findIndex(kPatterns,kNumPatterns,"Foundation Dry"));
+    applyFx (findIndex(kFx,kNumFx,"Foundation Dry"));
     setParam("mOn",0);setParam("liv",0);setParam("glitch",0);
-    setParam("crazy",0.18f);setParam("out",-3.0f);
+    setParam("crazy",0.18f);setParam("out",1.0f); // existing mix bus already reserves 6 dB headroom
+    // Avoid an unintended second external drum voice on a fresh instance; MIDI OUT remains available.
+    setParam("midiOut",0);
     setParam("pocket",0);setParam("troghet",0);
     setParam("humanize",0);setParam("interlock",0);setParam("mratchet",0);
     setParam("vdecay",0);setParam("tapeglue",0);
@@ -2286,6 +2288,10 @@ void BetongProcessor::applyKit (int index)
     editLayer=0;
     index = juce::jlimit (0, kNumKits - 1, index);
     juce::StringArray used;
+    const bool foundation = juce::String::fromUTF8(kKits[index].group?kKits[index].group:"")=="Foundation";
+    // New curated kits only: preserve legacy factory gains and existing project state.
+    // The synthesized samples already carry role-specific peak calibration.
+    static constexpr float trimDb[16] = {0.f,-1.f,-1.5f,-3.f,-2.5f,-3.f,-3.f,-4.f,-4.f,-4.f,-3.f,-2.5f,-6.f,-5.f,-5.f,-4.f};
     for (int p = 0; p < kPads; ++p)
     {
         juce::String name;
@@ -2310,7 +2316,7 @@ void BetongProcessor::applyKit (int index)
         setParam (padId (p, "pitch"), 0.0f);
         setParam (padId (p, "decay"), 1.0f);
         setParam (padId (p, "rev"), 0.0f);
-        setParam (padId (p, "vol"), 0.0f);
+        setParam (padId (p, "vol"), foundation ? trimDb[p%16] : 0.0f);
         setParam (padId (p, "pan"), 0.0f);
     }
     // XL polymetric factory kits also demonstrate the actual hybrid engine:
@@ -2870,7 +2876,7 @@ void BetongProcessor::restoreState (const juce::ValueTree& tree)
     paramsOnly.removeChild (paramsOnly.getChildWithName ("PATTERN"), nullptr);
     paramsOnly.removeChild (paramsOnly.getChildWithName ("SCENES"), nullptr);
     std::vector<juce::String> missing;
-    for (auto id : { "pocket", "troghet", "humanize", "interlock", "mratchet", "vdecay", "tapeglue" })
+    for (auto id : { "pocket", "troghet", "humanize", "interlock", "mratchet", "vdecay", "tapeglue", "midiOut", "out" })
         if (! paramsOnly.getChildWithProperty ("id", id).isValid()) missing.push_back (id);
     if constexpr(kIsXL)for(int p=0;p<kPads;++p)for(auto* id:{"sourceMode","hybridMix","hybridBody","hybridStrike","hybridColour","hybridDecay"}){auto name=padId(p,id);if(!paramsOnly.getChildWithProperty("id",name).isValid())missing.push_back(name);}
     apvts.replaceState (paramsOnly);

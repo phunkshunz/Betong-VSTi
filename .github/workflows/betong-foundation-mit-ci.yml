@@ -1,0 +1,255 @@
+name: BETONG FOUNDATION MIT all-format candidate (FREE and XL)
+on:
+  push:
+    branches: [dot/betong-foundation-mit-ci]
+    paths: [.github/workflows/betong-foundation-mit-ci.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/betong-foundation-mit-ci'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            platform: OSX
+          - os: windows-2022
+            platform: WIN
+          - os: ubuntu-24.04
+            platform: LINUX
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Linux native build and host dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc g++ libasound2-dev libjack-jackd2-dev ladspa-sdk libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev xvfb xauth libssl-dev
+      - name: Compile native AudioToolbox host before long plugin build
+        if: runner.os == 'macOS'
+        run: mkdir -p native && xcrun clang++ -std=c++17 -Wall -Wextra tests/AuHostCheck.cpp -framework AudioToolbox -framework CoreFoundation -o native/BetongAUCheck
+      - name: Configure Mac
+        if: runner.os == 'macOS'
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DBETONG_BUILD_XL=ON -DBETONG_CLAP=ON '-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+      - name: Configure Linux
+        if: runner.os == 'Linux'
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DBETONG_BUILD_XL=ON -DBETONG_CLAP=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DBETONG_BUILD_XL=ON -DBETONG_CLAP=ON
+      - name: Linux actual stock-sample FOUNDATION native regression and screenshots
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build --config Release --target TelePanelCheck BetongXLPanelCheck --parallel 3
+          xvfb-run -a ./build/TelePanelCheck
+          xvfb-run -a ./build/BetongXLPanelCheck
+      - name: Compile tested VST3 and CLAP native formats and hosts
+        run: cmake --build build --config Release --target Betong_VST3 BetongXL_VST3 Betong_CLAP BetongXL_CLAP BetongFormatHost BetongCLAPHost BetongXLBundleContractCheck --parallel 3
+      - name: Compile AU on macOS only
+        if: runner.os == 'macOS'
+        run: cmake --build build --config Release --target Betong_AU BetongXL_AU --parallel 3
+      - name: Mac universal executable signatures and native host tests
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pair in 'Betong:BETONG' 'BetongXL:BETONG XL'; do
+            target="${pair%%:*}"; product="${pair#*:}"
+            for kind in 'VST3:vst3' 'CLAP:clap' 'AU:component'; do
+              fmt="${kind%%:*}"; ext="${kind#*:}"
+              bundle="build/${target}_artefacts/Release/${fmt}/${product}.${ext}"
+              lipo "$bundle/Contents/MacOS/$product" -verify_arch x86_64 arm64
+              codesign --force --deep --sign - "$bundle"
+              codesign --verify --deep --strict "$bundle"
+            done
+          done
+          ./build/BetongXLBundleContractCheck
+          ./build/BetongFormatHost 'build/Betong_artefacts/Release/VST3/BETONG.vst3' VST3 FREE
+          ./build/BetongFormatHost 'build/BetongXL_artefacts/Release/VST3/BETONG XL.vst3' VST3 XL
+          ./build/BetongCLAPHost 'build/Betong_artefacts/Release/CLAP/BETONG.clap/Contents/MacOS/BETONG' com.phunkshunz.betong FREE
+          ./build/BetongCLAPHost 'build/BetongXL_artefacts/Release/CLAP/BETONG XL.clap/Contents/MacOS/BETONG XL' com.phunkshunz.betongxl XL
+          ./native/BetongAUCheck 'build/Betong_artefacts/Release/AU/BETONG.component' Btng FREE
+          ./native/BetongAUCheck 'build/BetongXL_artefacts/Release/AU/BETONG XL.component' Btxl XL
+      - name: Linux native VST3/CLAP host and synthetic entitlement regression
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build/BetongXLBundleContractCheck
+          xvfb-run -a ./build/BetongFormatHost 'build/Betong_artefacts/Release/VST3/BETONG.vst3' VST3 FREE
+          xvfb-run -a ./build/BetongFormatHost 'build/BetongXL_artefacts/Release/VST3/BETONG XL.vst3' VST3 XL
+          xvfb-run -a ./build/BetongCLAPHost 'build/Betong_artefacts/Release/CLAP/BETONG.clap' com.phunkshunz.betong FREE
+          xvfb-run -a ./build/BetongCLAPHost 'build/BetongXL_artefacts/Release/CLAP/BETONG XL.clap' com.phunkshunz.betongxl XL
+          python - <<'PY'
+          import json
+          j=json.load(open('build/compile_commands.json'))
+          targets=[x for x in j if 'Betong.dir' in x.get('command','') or 'BetongXL.dir' in x.get('command','')]
+          assert targets and all('-DJUCE_ASIO=0' in x['command'] for x in targets), 'ASIO disabled definition not propagated'
+          PY
+      - name: Windows native VST3/CLAP host and synthetic entitlement regression
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & ./build/Release/BetongXLBundleContractCheck.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/Release/BetongFormatHost.exe 'build/Betong_artefacts/Release/VST3/BETONG.vst3' VST3 FREE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/Release/BetongFormatHost.exe 'build/BetongXL_artefacts/Release/VST3/BETONG XL.vst3' VST3 XL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/Release/BetongCLAPHost.exe 'build/Betong_artefacts/Release/CLAP/BETONG.clap' com.phunkshunz.betong FREE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/Release/BetongCLAPHost.exe 'build/BetongXL_artefacts/Release/CLAP/BETONG XL.clap' com.phunkshunz.betongxl XL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify unchanged three VST3 factory CIDs and MIT SDK version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,pathlib,re
+          prefixes=('ABCDEF019182FAEB','ABCDEF011234ABCD','ABCDEF01C0DEF00D')
+          for target,product,version,tail in [('Betong','BETONG','1.13.1','50686E6B42746E67'),('BetongXL','BETONG XL','1.13.2','50686E6B4274786C')]:
+              bundle=pathlib.Path('build')/(target+'_artefacts')/'Release'/'VST3'/(product+'.vst3')
+              manifests=list(bundle.rglob('moduleinfo.json')); assert len(manifests)==1,(product,manifests)
+              raw=manifests[0].read_text(encoding='utf-8-sig')
+              clean=re.sub(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])',lambda m:m.group(1) or '',raw)
+              j=json.loads(clean); classes=j['Classes']; ids={c['CID'].upper() for c in classes}
+              expected={p+tail for p in prefixes}
+              assert len(classes)==3 and ids==expected,(product,ids,expected)
+              assert j['Factory Info']['Vendor']=='Phunkshunz Audio'
+              assert all(c['Name']==product and c['Vendor']=='Phunkshunz Audio' and c['Version']==version and c['SDKVersion']=='VST 3.8.0' for c in classes),product
+              for compat in j.get('Compatibility',[]): assert compat['New'].upper()==prefixes[0]+tail and compat['Old']==[],compat
+              print(product, 'three exact CIDs and SDK 3.8.0:', sorted(ids))
+          PY
+      - name: Preserve exact tested format payloads and pinned dependency evidence (not customer ZIPs)
+        shell: bash
+        env:
+          PHZ_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,os,pathlib,subprocess,tarfile,shutil
+          root=pathlib.Path('build'); juce=root/'_deps'/'juce-src'; clap=root/'_deps'/'clapjuce-src'
+          git=lambda p:subprocess.check_output(['git','-C',str(p),'rev-parse','HEAD'],text=True).strip()
+          assert git(juce)=='e929d107f59a7d14d826236bbe66fcc4ee46fdc8'
+          assert git(clap)=='645ed2fd0949d36639e3d63333f26136df6df769'
+          sdk=juce/'modules'/'juce_audio_processors_headless'/'format_types'/'VST3_SDK'
+          licence=sdk/'LICENSE.txt'
+          assert 'MIT License' in licence.read_text(encoding='utf-8-sig')
+          assert 'VST 3.8.0' in (sdk/'pluginterfaces'/'vst'/'vsttypes.h').read_text(encoding='utf-8-sig')
+          out=pathlib.Path('foundation-artifact');out.mkdir()
+          evidence={'source_commit':os.environ['GITHUB_SHA'],'juce_commit':git(juce),'clap_juce_commit':git(clap),'clap_sdk_commit':git(clap/'clap-libs'/'clap'),'clap_helpers_commit':git(clap/'clap-libs'/'clap-helpers'),'vst3_sdk':'3.8.0 MIT','platform':os.environ['PHZ_PLATFORM'],'bundles':{}}
+          formats=[('VST3','vst3'),('CLAP','clap')]+([('AU','component')] if os.environ['PHZ_PLATFORM']=='OSX' else [])
+          for target,product,version in [('Betong','BETONG','1.13.1'),('BetongXL','BETONG XL','1.13.2')]:
+              for fmt,ext in formats:
+                  bundle=root/(target+'_artefacts')/'Release'/fmt/(product+'.'+ext);assert bundle.exists()
+                  archive=out/(product.replace(' ','_')+'_'+version+'_'+os.environ['PHZ_PLATFORM']+'_'+fmt+'_FOUNDATION_PAYLOAD.tar.gz')
+                  with tarfile.open(archive,'w:gz') as tar: tar.add(bundle,arcname=bundle.name)
+                  evidence['bundles'][archive.name]={'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'bytes':archive.stat().st_size}
+          for n,p in [('VST3_SDK_MIT_LICENSE.txt',licence),('CLAP_WRAPPER_LICENSE.txt',clap/'LICENSE.md'),('CLAP_SDK_MIT_LICENSE.txt',clap/'clap-libs'/'clap'/'LICENSE'),('CLAP_HELPERS_MIT_LICENSE.txt',clap/'clap-libs'/'clap-helpers'/'LICENSE')]:
+              assert p.exists();shutil.copyfile(p,out/n)
+          if os.environ['PHZ_PLATFORM']=='OSX':shutil.copyfile(juce/'modules'/'juce_audio_plugin_client'/'AU'/'AudioUnitSDK'/'LICENSE.txt',out/'AU_SDK_LICENSE.txt')
+          if os.environ['PHZ_PLATFORM']=='LINUX':
+              for p in pathlib.Path('.').glob('BETONG_*-*.png'):shutil.copyfile(p,out/p.name)
+              for slug in ['BETONG_FREE','BETONG_XL']:
+                  for lang in ['EN','SV']:assert (out/(slug+'-FOUNDATION-'+lang+'.png')).exists()
+          (out/'build-provenance.json').write_text(json.dumps(evidence,indent=2)+'\n')
+          print(json.dumps(evidence,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BETONG-FOUNDATION-MIT-${{ matrix.platform }}
+          path: foundation-artifact/
+          retention-days: 7
+          if-no-files-found: error
+  scan:
+    needs: native
+    if: github.ref == 'refs/heads/dot/betong-foundation-mit-ci'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: BETONG-FOUNDATION-MIT-*
+          path: verified
+      - name: Validate exact 14 native payload hashes, source, safe recursively materialized content
+        run: |
+          set -euo pipefail
+          mkdir expanded scan-evidence
+          python - <<'PY'
+          import pathlib,json,hashlib,tarfile,os
+          src=pathlib.Path('verified');root=pathlib.Path('expanded');files=0;total=0;bundles=0
+          for platform,count in [('OSX',6),('WIN',4),('LINUX',4)]:
+              folder=src/('BETONG-FOUNDATION-MIT-'+platform)
+              p=json.loads((folder/'build-provenance.json').read_text());assert p['source_commit']==os.environ['GITHUB_SHA'] and p['platform']==platform and p['juce_commit']=='e929d107f59a7d14d826236bbe66fcc4ee46fdc8'
+              assert len(p['bundles'])==count
+              for name,v in p['bundles'].items():
+                  path=folder/name;assert path.stat().st_size==v['bytes'] and hashlib.sha256(path.read_bytes()).hexdigest()==v['sha256']
+                  dest=root/(platform+'-'+name);dest.mkdir();bundles+=1
+                  with tarfile.open(path,'r:gz') as t:
+                      seen=set()
+                      for m in t:
+                          x=pathlib.PurePosixPath(m.name);assert m.name and not x.is_absolute() and '..' not in x.parts and '\\' not in m.name and m.name not in seen;seen.add(m.name)
+                          target=dest.joinpath(*x.parts)
+                          if m.isdir():target.mkdir(parents=True,exist_ok=True);continue
+                          assert m.isreg() and m.size<=512*1024*1024
+                          files+=1;total+=m.size;assert files<=10000 and total<=4*1024**3
+                          target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(t.extractfile(m).read())
+                          print(hashlib.sha256(target.read_bytes()).hexdigest(),target)
+          assert bundles==14
+          pathlib.Path('scan-evidence/expanded-count.txt').write_text(str(files)+'\n')
+          print('Verified',bundles,'native format archives,',files,'expanded regular files')
+          PY
+      - name: Install official ClamAV and refresh official signatures
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clamav clamav-freshclam
+          sudo systemctl stop clamav-freshclam || true
+          grep -Eq '^DatabaseMirror[[:space:]]+database\.clamav\.net[[:space:]]*$' /etc/clamav/freshclam.conf
+          sudo freshclam --config-file=/etc/clamav/freshclam.conf --stdout --verbose 2>&1 | tee scan-evidence/freshclam.log
+          clamscan --version --database=/var/lib/clamav | tee scan-evidence/engine-version.log
+          for db in daily main bytecode; do f=$(find /var/lib/clamav -maxdepth 1 -name "$db.cv?" -o -name "$db.cld" | head -1);test -n "$f" && test -s "$f";sigtool --info "$f" | tee -a scan-evidence/db-metadata.log;done
+          python - <<'PY' | tee scan-evidence/freshness.log
+          import pathlib,email.utils,datetime,re
+          daily=next(x for x in pathlib.Path('/var/lib/clamav').iterdir() if x.name in ('daily.cvd','daily.cld'))
+          h=daily.open('rb').read(512).decode('ascii',errors='strict').split(':');assert h[0]=='ClamAV-VDB'
+          stamp=h[8].strip() if len(h)>8 else ''
+          if stamp.isdigit():build=datetime.datetime.fromtimestamp(int(stamp),datetime.timezone.utc)
+          else:build=email.utils.parsedate_to_datetime(re.sub(r'(\d{2})-(\d{2})(?=\s+[+-]\d{4})',r'\1:\2',h[1].strip()))
+          if build.tzinfo is None:build=build.replace(tzinfo=datetime.timezone.utc)
+          age=datetime.datetime.now(datetime.timezone.utc)-build;print('Daily signed header build time:',build.isoformat(),'age:',age);assert datetime.timedelta(hours=-1)<=age<=datetime.timedelta(hours=72)
+          PY
+      - name: Scan actual artifacts and every expanded regular file
+        run: |
+          set -euo pipefail
+          opts=(--database=/var/lib/clamav --recursive=yes --verbose --archive-verbose --scan-archive=yes --scan-pe=yes --scan-elf=yes --alert-exceeds-max=yes --alert-encrypted-archive=yes --max-filesize=512M --max-scansize=2048M --max-recursion=30 --max-files=10000 --max-scantime=300000 --detect-pua=yes)
+          set +e
+          clamscan "${opts[@]}" verified 2>&1 | tee scan-evidence/artifacts-clamscan.log; a=${PIPESTATUS[0]}
+          clamscan "${opts[@]}" expanded 2>&1 | tee scan-evidence/expanded-clamscan.log; b=${PIPESTATUS[0]}
+          set -e
+          test "$a" = 0 && test "$b" = 0
+          python - <<'PY'
+          import pathlib,re
+          want=int(pathlib.Path('scan-evidence/expanded-count.txt').read_text())
+          for n,count in [('artifacts-clamscan.log',14),('expanded-clamscan.log',want)]:
+              t=pathlib.Path('scan-evidence',n).read_text();assert 'Infected files: 0' in t
+              m=re.search(r'Scanned files:\s*(\d+)',t);assert m and int(m.group(1))>=count
+              assert not re.search(r'(?:Heuristics\.Limits\.Exceeded|ERROR:|(?:^|\n).*\. ERROR|Skipped|scan size limit|file size limit|scan time limit)',t,re.I)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: BETONG-FOUNDATION-SECURITY-REVIEW
+          path: scan-evidence/
+          retention-days: 7
+          if-no-files-found: warn

@@ -46,6 +46,10 @@ constexpr KitPreset kKits[] = {
     { "Thread Pocket", { "KRGX02_Short_Piston", "KRG07_Short_Rubber", "HRGX04_Closed_Dry_Dust", "HRGX05_Open_Filtered", "CRGX02_Clap_Soft_Room", "CRG07_Snare_Dark", "PRG05_Pipe_Low", "PRGX03_Rubber_Body", "PRGX07_Spring_Dry", "PRGX10_Valve_Soft", "CRG10_Rim_Metal", "HRGX08_Shaker_Cloth", "BRG04_Low_Rubber", "SRG06_Chord_Dark", "LRG03_Filtered_Pulse", "TRG02_Air_Dry" }, "Hypnotic minimal Hybrid" },
     { "North Line", { "KRGX01_Deep_Plunger", "KRG04_Round_Warm", "HRGX01_Closed_Thin_Plate", "HRGX06_Open_Chain", "CRG03_Clap_Wide", "CRGX04_Snare_Wood", "PRGX02_Skin_Warm", "PRG08_Steel_Short", "PRGX06_Shell_Short", "PRGX12_Brush_Cloth", "CRG11_Rim_Wood", "HRG16_Shaker_Tight", "BRG08_Dry_Push", "SRG08_Chord_Tight", "LRGX02_Soft_Resonant", "TRG08_Air_Warm" }, "Hypnotic minimal" },
 #endif
+    { "Foundation Dry", { "KRG01_Core_Dry", "KRG04_Round_Warm", "HRG01_Closed_Dry", "HRG08_Open_Soft", "CRG02_Clap_Soft", "CRG06_Snare_Tight", "PRG04_Rubber_Tom", "PRG01_Skin_Low", "PRG10_Wood_Clack", "PRG22_Spring", "CRG12_Rim_Short", "HRG14_Shaker_Dry", "BRG01_Sub_Soft", "SRG01_Dub_Minor", "LRG01_Tuned_Tap", "TRG01_Dust_Dark" }, "Foundation" },
+    { "Foundation Deep", { "KRG02_Deep_Pressure", "KRG04_Round_Warm", "HRG02_Closed_Silk", "HRG08_Open_Soft", "CRG02_Clap_Soft", "CRG06_Snare_Tight", "PRG04_Rubber_Tom", "PRG01_Skin_Low", "PRG13_Valve_Dry", "PRG22_Spring", "CRG12_Rim_Short", "HRG14_Shaker_Dry", "BRG01_Sub_Soft", "SRG01_Dub_Minor", "LRG01_Tuned_Tap", "TRG01_Dust_Dark" }, "Foundation" },
+    { "Foundation Steel", { "KRG03_Tight_Impact", "KRG04_Round_Warm", "HRG03_Closed_Metal", "HRG08_Open_Soft", "CRG02_Clap_Soft", "CRG06_Snare_Tight", "PRG08_Steel_Short", "PRG01_Skin_Low", "PRG10_Wood_Clack", "PRG22_Spring", "CRG10_Rim_Metal", "HRG14_Shaker_Dry", "BRG01_Sub_Soft", "SRG01_Dub_Minor", "LRG01_Tuned_Tap", "TRG01_Dust_Dark" }, "Foundation" },
+    { "Foundation Air", { "KRG04_Round_Warm", "KRG04_Round_Warm", "HRG04_Closed_Tight", "HRG06_Open_Air", "CRG02_Clap_Soft", "CRG06_Snare_Tight", "PRG04_Rubber_Tom", "PRG01_Skin_Low", "PRG10_Wood_Clack", "PRG22_Spring", "CRG12_Rim_Short", "HRG15_Shaker_Air", "BRG01_Sub_Soft", "SRG01_Dub_Minor", "LRG01_Tuned_Tap", "TRG01_Dust_Dark" }, "Foundation" },
 };
 constexpr int kNumKits=sizeof(kKits)/sizeof(kKits[0]);
 constexpr PatternPreset kPatterns[] = {
@@ -92,6 +96,24 @@ constexpr PatternPreset kPatterns[] = {
     { "Dry Circuit Long", .06f, { "1:16:X...x...x...x...", "3:16:..x...x...x...x...x...x...x...x.", "5:16:....x.......x.......x.......x.......x.......x.......x.......x...", "4:16:......x.......x.......x.......x.", "11:16:...x........x..", "9:16:.......x...............x...............x........", nullptr }, "XL Classic Circuits" },
     { "Night Pocket Eight", .12f, { "1:16:X...x...x...x...", "3:16:..x...x..gx...x.", "9:16:.....x......x..", "11:16:.......x...............x...............x...............x...............x...............x...............x...............x........", "4:16:..............x...............................x.................", "5:16:............................x...............................x...............................x...", nullptr }, "XL Hypnotic minimal" },
 #endif
+    { "Foundation Dry", 0.025f, { "1:16:X...x...x...x...", "3:16:..x...x...x...x.", "11:16:.......x.......x", "9:16:.....x.......x..", nullptr }, "Foundation" },
+    { "Foundation Pocket", 0.055f, { "1:16:X...x...x...x...", "3:16:..x...g...x...x.", "5:16:....x.......x...", "7:16:...x.......x....", nullptr }, "Foundation" },
+    { "Foundation Sparse", 0.020f, { "1:16:X...x...x...x...", "3:16:..x.......x...x.", "11:16:...............x", "12:16:......x......x..", nullptr }, "Foundation" },
+    { "Foundation Dub Space", 0.060f, { "1:16:X...x...x...x...", "3:16:..x...x...x.....", "11:16:.......x.......x", "15:16:......x.......x.", nullptr }, "Foundation" },
+    { "Foundation Rail", 0.045f, { "1:16:X...x...x...x...", "3:16:..x...x...x...x.", "11:16:...g.......x....", "9:16:.....x.....x...", nullptr }, "Foundation" },
+    { "Foundation Night", 0.070f, { "1:16:X...x...x...x...", "3:16:..x....g..x...x.", "5:16:............x...", "12:16:...x.....x.....x", nullptr }, "Foundation" },
+    { "Foundation Pressure", 0.035f, { "1:16:X...x...x...x...", "3:16:..x...x...x...x.", "5:16:....x.......x...", "8:16:.......x.......x", "11:16:.....g..........", nullptr }, "Foundation" },
+    { "Foundation Air", 0.060f, { "1:16:X...x...x...x...", "3:16:..x.......x...x.", "4:16:......x.........", "9:16:.......x.......x", nullptr }, "Foundation" },
+#if BETONG_XL
+    { "Foundation XL Counterline", 0.040f, { "1:16:X...x...x...x...", "3:16:..x...x...x...x.", "11:16:............x...", "9:16:...x......x....", "12:16:.....x.", nullptr }, "Foundation" },
+    { "Foundation XL Deep Pulse", 0.035f, { "1:16:X...x...x...x...", "3:16:..x.......x...x.", "11:16:.......x.......x", "8:16:.....x.....x.", nullptr }, "Foundation" },
+    { "Foundation XL Offset Room", 0.060f, { "1:16:X...x...x...x...", "3:16:..x...x...x...x.", "5:16:............x...", "15:16:...x....x..", nullptr }, "Foundation" },
+    { "Foundation XL Low Motion", 0.025f, { "1:16:X...x...x...x...", "3:16:..x.......x.....", "12:16:.......x.......x", "9:16:.....x......x..", nullptr }, "Foundation" },
+    { "Foundation XL Silt", 0.045f, { "1:16:X...x...x...x...", "3:16:......x.......x.", "11:16:...x.......x....", "7:16:.....x...", nullptr }, "Foundation" },
+    { "Foundation XL Tension", 0.040f, { "1:16:X...x...x...x...", "3:16:..x...x...x...x.", "11:16:.......x........", "8:16:...x.....x...", nullptr }, "Foundation" },
+    { "Foundation XL Soft Steel", 0.065f, { "1:16:X...x...x...x...", "3:16:..x.......x...x.", "5:16:............x...", "9:16:....x.......x..", "12:16:.............g..", nullptr }, "Foundation" },
+    { "Foundation XL Open Space", 0.060f, { "1:16:X...x...x...x...", "3:16:..x...x.......x.", "11:16:.......x.......x", "15:16:...........x....", nullptr }, "Foundation" },
+#endif
 };
 constexpr int kNumPatterns=sizeof(kPatterns)/sizeof(kPatterns[0]);
 constexpr FxPreset kFx[] = {
@@ -109,5 +131,6 @@ constexpr FxPreset kFx[] = {
     { "Quiet Tail", 4, .38f, .46f, .04f, .16f, .4f, .1f, 90.f, .9f, 0.f, 0.f, 0.f, "00040000", "00000000", "00000000", "00000000", "00000000", "Minimal" },
     { "Rumble Underlay", 2, .25f, .42f, .04f, .08f, .56f, .12f, 92.f, .98f, .14f, 0.f, 0.f, "00030000", "40000000", "00000000", "00000000", "00000000", "Rumble" },
 #endif
+    { "Foundation Dry", 2, 0.24f, 0.55f, 0.0f, 0.0f, 0.4f, 0.1f, 90.0f, 0.9f, 0.0f, 0.0f, 0.0f, "00000000", "00000000", "00000000", "00000000", "00000000", "Foundation" },
 };
 constexpr int kNumFx=sizeof(kFx)/sizeof(kFx[0]);
