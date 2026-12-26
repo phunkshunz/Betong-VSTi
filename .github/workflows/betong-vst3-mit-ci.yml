@@ -81,6 +81,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./build/Release/BetongFormatHost.exe 'build/BetongXL_artefacts/Release/VST3/BETONG XL.vst3' VST3 XL
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify unchanged three VST3 factory CIDs and MIT SDK version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,pathlib,re
+          prefixes=('ABCDEF019182FAEB','ABCDEF011234ABCD','ABCDEF01C0DEF00D')
+          for target,product,version,tail in [('Betong','BETONG','1.13.1','50686E6B42746E67'),('BetongXL','BETONG XL','1.13.2','50686E6B4274786C')]:
+              bundle=pathlib.Path('build')/(target+'_artefacts')/'Release'/'VST3'/(product+'.vst3')
+              manifests=list(bundle.rglob('moduleinfo.json')); assert len(manifests)==1,(product,manifests)
+              raw=manifests[0].read_text(encoding='utf-8-sig')
+              clean=re.sub(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])',lambda m:m.group(1) or '',raw)
+              j=json.loads(clean); classes=j['Classes']; ids={c['CID'].upper() for c in classes}
+              expected={p+tail for p in prefixes}
+              assert len(classes)==3 and ids==expected,(product,ids,expected)
+              assert j['Factory Info']['Vendor']=='Phunkshunz Audio'
+              assert all(c['Name']==product and c['Vendor']=='Phunkshunz Audio' and c['Version']==version and c['SDKVersion']=='VST 3.8.0' for c in classes),product
+              for compat in j.get('Compatibility',[]):
+                  assert compat['New'].upper()==prefixes[0]+tail and compat['Old']==[],compat
+              print(product, 'three exact CIDs and SDK 3.8.0:', sorted(ids))
+          PY
       - name: Preserve exact tested VST3 bundles and source evidence (not customer ZIPs)
         shell: bash
         env:
