@@ -1,0 +1,134 @@
+name: BETONG official MIT VST3 SDK Mac retry (FREE and XL)
+on:
+  push:
+    branches: [dot/betong-vst3-mit-mac-ci]
+    paths: [.github/workflows/betong-vst3-mit-mac-retry.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.ref == 'refs/heads/dot/betong-vst3-mit-mac-ci'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            platform: OSX
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Linux native build and host dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc g++ libasound2-dev libjack-jackd2-dev ladspa-sdk libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev xvfb xauth libssl-dev
+      - name: Configure Mac
+        if: runner.os == 'macOS'
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DBETONG_BUILD_XL=ON -DBETONG_CLAP=OFF '-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+      - name: Configure Linux
+        if: runner.os == 'Linux'
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DBETONG_BUILD_XL=ON -DBETONG_CLAP=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DBETONG_BUILD_XL=ON -DBETONG_CLAP=OFF
+      - name: Compile only the two VST3 formats and native regression checks
+        run: cmake --build build --config Release --target Betong_VST3 BetongXL_VST3 BetongFormatHost BetongXLBundleContractCheck --parallel 3
+      - name: Mac universal executable signatures and native VST3 host tests
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pair in 'Betong:BETONG' 'BetongXL:BETONG XL'; do
+            target="${pair%%:*}"; product="${pair#*:}"
+            bundle="build/${target}_artefacts/Release/VST3/${product}.vst3"
+            lipo "$bundle/Contents/MacOS/$product" -verify_arch x86_64 arm64
+            codesign --force --deep --sign - "$bundle"
+            codesign --verify --deep --strict "$bundle"
+          done
+          ./build/BetongXLBundleContractCheck
+          ./build/BetongFormatHost 'build/Betong_artefacts/Release/VST3/BETONG.vst3' VST3 FREE
+          ./build/BetongFormatHost 'build/BetongXL_artefacts/Release/VST3/BETONG XL.vst3' VST3 XL
+      - name: Linux native VST3 host and synthetic entitlement regression
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build/BetongXLBundleContractCheck
+          xvfb-run -a ./build/BetongFormatHost 'build/Betong_artefacts/Release/VST3/BETONG.vst3' VST3 FREE
+          xvfb-run -a ./build/BetongFormatHost 'build/BetongXL_artefacts/Release/VST3/BETONG XL.vst3' VST3 XL
+          python3 - <<'PY'
+          import json
+          j=json.load(open('build/compile_commands.json'))
+          targets=[x for x in j if 'Betong.dir' in x.get('command','') or 'BetongXL.dir' in x.get('command','')]
+          assert targets and all('-DJUCE_ASIO=0' in x['command'] for x in targets), 'ASIO disabled definition not propagated'
+          PY
+      - name: Windows native VST3 host and synthetic entitlement regression
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & ./build/Release/BetongXLBundleContractCheck.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/Release/BetongFormatHost.exe 'build/Betong_artefacts/Release/VST3/BETONG.vst3' VST3 FREE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build/Release/BetongFormatHost.exe 'build/BetongXL_artefacts/Release/VST3/BETONG XL.vst3' VST3 XL
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify unchanged three VST3 factory CIDs and MIT SDK version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,pathlib,re
+          prefixes=('ABCDEF019182FAEB','ABCDEF011234ABCD','ABCDEF01C0DEF00D')
+          for target,product,version,tail in [('Betong','BETONG','1.13.1','50686E6B42746E67'),('BetongXL','BETONG XL','1.13.2','50686E6B4274786C')]:
+              bundle=pathlib.Path('build')/(target+'_artefacts')/'Release'/'VST3'/(product+'.vst3')
+              manifests=list(bundle.rglob('moduleinfo.json')); assert len(manifests)==1,(product,manifests)
+              raw=manifests[0].read_text(encoding='utf-8-sig')
+              clean=re.sub(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])',lambda m:m.group(1) or '',raw)
+              j=json.loads(clean); classes=j['Classes']; ids={c['CID'].upper() for c in classes}
+              expected={p+tail for p in prefixes}
+              assert len(classes)==3 and ids==expected,(product,ids,expected)
+              assert j['Factory Info']['Vendor']=='Phunkshunz Audio'
+              assert all(c['Name']==product and c['Vendor']=='Phunkshunz Audio' and c['Version']==version and c['SDKVersion']=='VST 3.8.0' for c in classes),product
+              for compat in j.get('Compatibility',[]):
+                  assert compat['New'].upper()==prefixes[0]+tail and compat['Old']==[],compat
+              print(product, 'three exact CIDs and SDK 3.8.0:', sorted(ids))
+          PY
+      - name: Preserve exact tested VST3 bundles and source evidence (not customer ZIPs)
+        shell: bash
+        env:
+          PHZ_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib,json,os,pathlib,re,subprocess,tarfile
+          root=pathlib.Path('build')
+          juce=root/'_deps'/'juce-src'
+          commit=subprocess.check_output(['git','-C',str(juce),'rev-parse','HEAD'],text=True).strip()
+          assert commit=='e929d107f59a7d14d826236bbe66fcc4ee46fdc8'
+          sdk=juce/'modules'/'juce_audio_processors_headless'/'format_types'/'VST3_SDK'
+          licence=sdk/'LICENSE.txt'
+          assert 'MIT License' in licence.read_text(encoding='utf-8-sig')
+          assert 'VST 3.8.0' in (sdk/'pluginterfaces'/'vst'/'vsttypes.h').read_text(encoding='utf-8-sig')
+          out=pathlib.Path('mit-artifact');out.mkdir()
+          evidence={'source_commit':os.environ['GITHUB_SHA'],'juce_commit':commit,'vst3_sdk':'3.8.0 MIT','platform':os.environ['PHZ_PLATFORM'],'bundles':{}}
+          for target,product,version in [('Betong','BETONG','1.13.1'),('BetongXL','BETONG XL','1.13.2')]:
+              bundle=root/(target+'_artefacts')/'Release'/'VST3'/(product+'.vst3')
+              assert bundle.exists()
+              archive=out/(product.replace(' ','_')+'_'+version+'_'+os.environ['PHZ_PLATFORM']+'_VST3_PAYLOAD.tar.gz')
+              with tarfile.open(archive,'w:gz') as tar: tar.add(bundle,arcname=bundle.name)
+              evidence['bundles'][archive.name]={'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'bytes':archive.stat().st_size}
+          (out/'VST3_SDK_MIT_LICENSE.txt').write_bytes(licence.read_bytes())
+          if (juce/'JUCE.spdx.json').exists(): (out/'JUCE.spdx.json').write_bytes((juce/'JUCE.spdx.json').read_bytes())
+          (out/'build-provenance.json').write_text(json.dumps(evidence,indent=2)+'\n')
+          print(json.dumps(evidence,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BETONG-MIT-VST3-${{ matrix.platform }}
+          path: mit-artifact/
+          retention-days: 7
+          if-no-files-found: error
