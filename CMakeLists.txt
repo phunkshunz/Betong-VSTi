@@ -9,13 +9,28 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 # JUCE hämtas automatiskt vid bygget
+add_compile_definitions(JUCE_ASIO=0)
 include(FetchContent)
 FetchContent_Declare(
     JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG 8.0.4
+    GIT_TAG 8.0.18-security
     GIT_SHALLOW ON)
 FetchContent_MakeAvailable(JUCE)
+# Pin the official JUCE 8 security release; never use an older VST3 SDK.
+find_package(Git REQUIRED)
+execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${JUCE_SOURCE_DIR}" rev-parse HEAD
+    RESULT_VARIABLE juce_git_result OUTPUT_VARIABLE juce_git_revision
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT juce_git_result EQUAL 0 OR NOT juce_git_revision STREQUAL "e929d107f59a7d14d826236bbe66fcc4ee46fdc8")
+    message(FATAL_ERROR "Unexpected JUCE checkout; need official 8.0.18-security commit")
+endif()
+set(PHZ_VST3_SDK_DIR "${JUCE_MODULES_DIR}/juce_audio_processors_headless/format_types/VST3_SDK")
+file(READ "${PHZ_VST3_SDK_DIR}/LICENSE.txt" phz_vst3_license)
+file(STRINGS "${PHZ_VST3_SDK_DIR}/pluginterfaces/vst/vsttypes.h" phz_vst3_version_line REGEX "VST 3\\.8\\.0")
+if(NOT phz_vst3_license MATCHES "MIT License" OR NOT phz_vst3_version_line)
+    message(FATAL_ERROR "Expected bundled MIT VST3 SDK")
+endif()
 
 #===============================================================================
 # Maskinerna.
@@ -40,7 +55,7 @@ endif()
 option(BETONG_CLAP "Build native CLAP" ON)
 if(BETONG_CLAP)
     set(CLAP_JUCE_EXTENSIONS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(clapjuce GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git GIT_TAG cacbc07d54a86f35c2c4430ab37cdb57b6b746da GIT_SUBMODULES_RECURSE TRUE)
+    FetchContent_Declare(clapjuce GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git GIT_TAG 645ed2fd0949d36639e3d63333f26136df6df769 GIT_SUBMODULES_RECURSE TRUE)
     FetchContent_MakeAvailable(clapjuce)
 endif()
 
