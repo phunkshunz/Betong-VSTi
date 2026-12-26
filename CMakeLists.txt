@@ -131,6 +131,7 @@ function(betong_add_machine target product code bundle about tagline pattern)
             JUCE_WEB_BROWSER=0
             JUCE_USE_CURL=0
             JUCE_VST3_CAN_REPLACE_VST2=0
+            JUCE_VST3_COMPATIBLE_CLASSES=
             JUCE_DISPLAY_SPLASH_SCREEN=0
         PRIVATE
             BETONG_PRODUCT_NAME="${product}"
